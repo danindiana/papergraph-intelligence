@@ -57,7 +57,11 @@ def _clean_inline(text: str, max_chars: int = 420) -> str:
 
 
 def _paper_citation_label(p: dict[str, Any]) -> str:
-    parts = [p.get("title") or p.get("paper_name") or p.get("paper_hash", "unknown")]
+    parts = []
+    if p.get("title"):
+        parts.append(f'title:"{p["title"]}"')
+    if p.get("paper_name"):
+        parts.append(f"file:{p['paper_name']}")
     if p.get("arxiv_id"):
         parts.append(f"arXiv:{p['arxiv_id']}")
     if p.get("doi"):
@@ -67,7 +71,7 @@ def _paper_citation_label(p: dict[str, Any]) -> str:
         parts.append(f"hash:{ph}")
     if p.get("processed_at"):
         parts.append(f"ingested:{p['processed_at'][:10]}")
-    return " | ".join(parts)
+    return " | ".join(parts) or "file:unknown"
 
 
 def build_knowledge_packet(
@@ -139,7 +143,17 @@ def build_knowledge_packet(
             continue
         seen_c.add(name.lower())
         defn = _clean_inline(c.get("definition") or c.get("description") or "", 260)
-        line = f"- **{name}**: {defn}" if defn else f"- **{name}**"
+        src_papers = [
+            p.get("paper_name") or (p.get("paper_hash") or "")[:10]
+            for p in (c.get("papers") or [])
+            if p.get("paper_name") or p.get("paper_hash")
+        ]
+        src_tag = f" | defined in file:{src_papers[0]}" if src_papers else ""
+        line = (
+            f"- [Concept{src_tag}] **{name}**: {defn}"
+            if defn
+            else f"- [Concept{src_tag}] **{name}**"
+        )
         cost = estimate_tokens(line)
         if c_used + cost > sec_budgets["C"] and c_lines:
             break
@@ -166,7 +180,7 @@ def build_knowledge_packet(
         if not stmt:
             continue
         src = t.get("paper_name") or (t.get("paper_hash") or "")[:10]
-        line = f"- [Theorem | extracted | {src}] **{t['name']}**: {stmt}"
+        line = f"- [Extracted Proposition/Theorem | file:{src}] **{t['name']}**: {stmt}"
         cost = estimate_tokens(line)
         if e_used + cost > e_cap and e_lines:
             break
@@ -189,7 +203,7 @@ def build_knowledge_packet(
         if not body:
             continue
         src = a.get("paper_name") or (a.get("paper_hash") or "")[:10]
-        line = f"- [Algorithm | extracted | {src}] **{a['name']}**: {body}"
+        line = f"- [Extracted Algorithm | file:{src}] **{a['name']}**: {body}"
         cost = estimate_tokens(line)
         if e_used + cost > e_cap and e_lines:
             break
@@ -210,9 +224,11 @@ def build_knowledge_packet(
         contrib = _clean_inline(p.get("contributions") or p.get("methodology") or p.get("motivation") or "", 340)
         if not contrib:
             continue
-        src = p.get("title") or p.get("paper_name") or (p.get("paper_hash") or "")[:10]
+        src = f'file:{p.get("paper_name")}' if p.get("paper_name") else f'hash:{(p.get("paper_hash") or "")[:10]}'
+        if p.get("title"):
+            src = f'title:"{p["title"]}" ({src})'
         status_tag = p.get("ingestion_status", "complete")
-        line = f"- [Paper Finding | {status_tag} | {src}] {contrib}"
+        line = f"- [Extracted Paper Summary | {status_tag} | {src}] {contrib}"
         cost = estimate_tokens(line)
         if e_used + cost > e_cap and e_lines:
             break
@@ -263,7 +279,12 @@ def build_knowledge_packet(
             continue
         seen_r.add(key)
         prov = rel.get("edge_provenance", "inferred_lexical_link")
-        line = f"- {key[0]} -[{key[1]} ({prov})]-> {key[2]}"
+        prov_label = (
+            "EXPLICIT_EXTRACTION"
+            if prov == "explicit_extraction"
+            else "LEXICAL_INFERRED — NOT ENTAILMENT"
+        )
+        line = f"- [{prov_label}] {key[0]} -[{key[1]}]-> {key[2]}"
         cost = estimate_tokens(line)
         if r_used + cost > sec_budgets["R"] and r_lines:
             break

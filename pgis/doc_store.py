@@ -111,8 +111,11 @@ def extract_title_and_ids(
                 re.IGNORECASE,
             )
             if m1 and len(m1.group(1).strip()) > 6:
-                title = m1.group(1).strip().strip("*\"' ")
-                break
+                cand = m1.group(1).strip().strip("*\"' ")
+                # Reject generic meta-phrases like "the X Research Paper" that are not canonical titles
+                if not re.match(r"^(?:the|this|a)\s+.+\s+(?:research\s+)?paper$", cand, re.IGNORECASE):
+                    title = cand
+                    break
             m2 = re.match(r"^\*\*(.+?)\*\*\s*$", s)
             if m2 and len(m2.group(1).strip()) > 6:
                 cand = re.sub(
@@ -121,7 +124,7 @@ def extract_title_and_ids(
                     m2.group(1).strip(),
                     flags=re.IGNORECASE,
                 ).strip()
-                if len(cand) > 6:
+                if len(cand) > 6 and not re.match(r"^(?:the|this|a)\s+.+\s+(?:research\s+)?paper$", cand, re.IGNORECASE):
                     title = cand
                     break
 

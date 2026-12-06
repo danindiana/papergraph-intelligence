@@ -505,7 +505,12 @@ class GraphStore:
         seed_deg = int(seed["degree"])
         out: dict[str, Any] = {
             "found": True,
+            "provenance_legend": {
+                "explicit_extraction": "Directly extracted from a paper's structure (DEFINES/PROPOSES/FORMALISES/PROVIDES_CODE).",
+                "inferred_lexical_link": "Substring co-occurrence heuristic (REFERS_TO/IMPLEMENTS/MENTIONS); discovery aid only, NOT scientific entailment or citation.",
+            },
             "concept": {
+                "entity_type": "Concept (not a paper title)",
                 "name": cname,
                 "definition": seed["definition"],
                 "degree": seed_deg,
@@ -942,6 +947,10 @@ class GraphStore:
 
         return {
             "found": bool(connections),
+            "provenance_legend": {
+                "explicit_extraction": "Directly extracted from paper structure (e.g., co-defined in the same paper).",
+                "inferred_lexical_link": "Substring match heuristic (REFERS_TO/IMPLEMENTS); discovery aid only, NOT entailment or causal link.",
+            },
             "source": {"label": "Concept", "name": sname, "definition": src_node["definition"][:240]},
             "target": {"label": "Concept", "name": tname, "definition": tgt_node["definition"][:240]},
             "connections": connections[:limit],

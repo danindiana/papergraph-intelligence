@@ -534,27 +534,27 @@ class RetrievalService:
                     for rc in exp.get("related_concepts", [])[:4]:
                         relationships.append(
                             {
-                                "from": c["name"],
+                                "from": f"Concept:{c['name']}",
                                 "rel": "REFERS_TO",
-                                "to": rc["name"],
+                                "to": f"Concept:{rc['name']}",
                                 "edge_provenance": "inferred_lexical_link",
                             }
                         )
                     for alg in exp.get("implementing_algorithms", [])[:3]:
                         relationships.append(
                             {
-                                "from": alg["name"],
+                                "from": f"Algorithm:{alg['name']}",
                                 "rel": "IMPLEMENTS",
-                                "to": c["name"],
+                                "to": f"Concept:{c['name']}",
                                 "edge_provenance": "inferred_lexical_link",
                             }
                         )
                     for dp in exp.get("defining_papers", [])[:3]:
                         relationships.append(
                             {
-                                "from": dp["paper_name"],
+                                "from": f"Paper(file:{dp['paper_name']})",
                                 "rel": "DEFINES",
-                                "to": c["name"],
+                                "to": f"Concept:{c['name']}",
                                 "edge_provenance": "explicit_extraction",
                             }
                         )
