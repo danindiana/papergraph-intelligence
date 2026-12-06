@@ -1,0 +1,321 @@
+"""FastAPI LAN server exposing authenticated MCP Streamable HTTP + REST endpoints."""
+
+from __future__ import annotations
+
+import asyncio
+import hmac
+import logging
+from contextlib import asynccontextmanager
+from typing import Any
+
+import anyio
+import uvicorn
+from fastapi import FastAPI, Header, HTTPException, Request, Response
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
+
+from pgis import __version__
+from pgis.config import PGISConfig
+from pgis.mcp_server import MCPHandler, TOOL_DEFINITIONS
+from pgis.retrieval import RetrievalService
+from pgis.telemetry import TelemetryStore
+
+logger = logging.getLogger("pgis.server")
+
+
+class QueryRequest(BaseModel):
+    query: str = Field(..., min_length=1, max_length=1000)
+    tool: str = Field(default="build_context")
+    token_budget: int = Field(default=2048, ge=256, le=32768)
+    limit: int = Field(default=8, ge=1, le=50)
+    focus: str = Field(default="balanced")
+
+
+class ContextRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=2000)
+    token_budget: int = Field(default=2048, ge=256, le=32768)
+    focus: str = Field(default="balanced")
+    include_passages: bool = Field(default=True)
+    include_code: bool = Field(default=False)
+
+
+def _extract_token(request: Request) -> str:
+    auth = request.headers.get("authorization", "").strip()
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    api_key = request.headers.get("x-api-key", "").strip()
+    if api_key:
+        return api_key
+    return ""
+
+
+def _client_ip(request: Request) -> str:
+    if request.client and request.client.host:
+        return request.client.host
+    return "unknown"
+
+
+def _verify_auth(request: Request, config: PGISConfig) -> None:
+    if config.allow_unauthenticated_localhost and _client_ip(request) in ("127.0.0.1", "::1", "localhost"):
+        return
+    supplied = _extract_token(request)
+    if not supplied or not hmac.compare_digest(supplied, config.api_token):
+        raise HTTPException(
+            status_code=401,
+            detail="Unauthorized: valid Bearer token or X-API-Key header required.",
+            headers={"WWW-Authenticate": 'Bearer realm="pgis"'},
+        )
+
+
+def create_app(config: PGISConfig) -> FastAPI:
+    retrieval = RetrievalService(config)
+    telemetry = TelemetryStore(max_recent=30)
+    mcp = MCPHandler(retrieval, telemetry)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        await anyio.to_thread.run_sync(retrieval.startup)
+        try:
+            yield
+        finally:
+            await anyio.to_thread.run_sync(retrieval.shutdown)
+
+    app = FastAPI(
+        title="PaperGraph Intelligence Service (PGIS)",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+    )
+    app.state.config = config
+    app.state.retrieval = retrieval
+    app.state.telemetry = telemetry
+    app.state.mcp = mcp
+
+    # ── Minimal unauthenticated liveness probe ───────────────────────────────
+
+    @app.get("/health")
+    async def health() -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "service": "pgis",
+            "version": __version__,
+        }
+
+    # ── MCP Streamable HTTP Endpoint (/mcp) ──────────────────────────────────
+
+    @app.head("/mcp")
+    async def mcp_head(request: Request) -> Response:
+        _verify_auth(request, config)
+        return Response(status_code=200, media_type="application/json")
+
+    @app.get("/mcp")
+    async def mcp_get(request: Request) -> Response:
+        _verify_auth(request, config)
+        accept = (request.headers.get("accept") or "").lower()
+        if "text/event-stream" in accept:
+            # Streamable HTTP optional server-initiated event stream (idle keepalive)
+            async def _sse_keepalive():
+                yield ": pgis-mcp-stream-ready\n\n"
+                try:
+                    while True:
+                        await asyncio.sleep(25)
+                        if await request.is_disconnected():
+                            break
+                        yield ": keepalive\n\n"
+                except asyncio.CancelledError:
+                    return
+
+            return StreamingResponse(
+                _sse_keepalive(),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
+        return Response(status_code=405, headers={"Allow": "POST, GET, HEAD, DELETE"})
+
+    @app.delete("/mcp")
+    async def mcp_delete(
+        request: Request,
+        mcp_session_id: str | None = Header(default=None, alias="Mcp-Session-Id"),
+    ) -> Response:
+        _verify_auth(request, config)
+        if mcp_session_id:
+            telemetry.remove_session(mcp_session_id)
+        return Response(status_code=204)
+
+    @app.post("/mcp")
+    async def mcp_post(
+        request: Request,
+        mcp_session_id: str | None = Header(default=None, alias="Mcp-Session-Id"),
+    ) -> Response:
+        _verify_auth(request, config)
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32700, "message": "Parse error: invalid JSON."},
+                },
+            )
+
+        ip = _client_ip(request)
+        if isinstance(body, list):
+            responses = []
+            sid = mcp_session_id
+            for msg in body:
+                if not isinstance(msg, dict):
+                    continue
+                resp, sid = await anyio.to_thread.run_sync(
+                    lambda m=msg, s=sid: mcp.handle_jsonrpc(m, session_id=s, client_ip=ip)
+                )
+                if resp is not None:
+                    responses.append(resp)
+            headers = {"Mcp-Session-Id": sid} if sid else {}
+            if not responses:
+                return Response(status_code=202, headers=headers)
+            return JSONResponse(content=responses, headers=headers)
+
+        if not isinstance(body, dict):
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32600, "message": "Invalid Request."},
+                },
+            )
+
+        resp, sid = await anyio.to_thread.run_sync(
+            lambda: mcp.handle_jsonrpc(body, session_id=mcp_session_id, client_ip=ip)
+        )
+        headers = {"Mcp-Session-Id": sid} if sid else {}
+        if resp is None:
+            return Response(status_code=202, headers=headers)
+        return JSONResponse(content=resp, headers=headers)
+
+    # ── Authenticated REST Endpoints (TUI, Diagnostics, Non-Tool Models) ─────
+
+    @app.get("/api/status")
+    async def api_status(request: Request, refresh: bool = False) -> dict[str, Any]:
+        _verify_auth(request, config)
+        snap = await anyio.to_thread.run_sync(lambda: retrieval.get_status_snapshot(force=refresh))
+        endpoints = config.endpoint_urls()
+        return {
+            "service": "pgis",
+            "version": __version__,
+            "status": "running",
+            "listening": {
+                "host": config.host,
+                "port": config.port,
+                "tls_enabled": bool(config.ssl_certfile and config.ssl_keyfile),
+                "auth_required": not config.allow_unauthenticated_localhost,
+                "token_file": str(config.token_path),
+                **endpoints,
+            },
+            "tools": [t["name"] for t in TOOL_DEFINITIONS],
+            **snap,
+            "telemetry": telemetry.snapshot(),
+        }
+
+    @app.post("/api/query")
+    async def api_query(req: QueryRequest, request: Request) -> dict[str, Any]:
+        _verify_auth(request, config)
+        ip = _client_ip(request)
+        tool = req.tool
+        if tool == "search_papers":
+            args = {"query": req.query, "limit": req.limit}
+        elif tool == "search_concepts":
+            args = {"query": req.query, "limit": req.limit}
+        elif tool == "expand_concept":
+            args = {"concept": req.query, "limit": req.limit}
+        elif tool == "find_evidence":
+            args = {"question": req.query, "limit": req.limit}
+        elif tool == "find_counterevidence":
+            args = {"claim_or_topic": req.query, "limit": req.limit}
+        else:
+            tool = "build_context"
+            args = {
+                "question": req.query,
+                "token_budget": req.token_budget,
+                "focus": req.focus,
+            }
+        try:
+            return await anyio.to_thread.run_sync(
+                lambda: mcp.dispatch_tool(tool, args, client_ip=ip)
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+
+    @app.post("/api/context")
+    async def api_context(req: ContextRequest, request: Request) -> dict[str, Any]:
+        """Retrieval-first context injection endpoint for non-tool-calling local LLMs."""
+        _verify_auth(request, config)
+        ip = _client_ip(request)
+        args = {
+            "question": req.question,
+            "token_budget": req.token_budget,
+            "focus": req.focus,
+            "include_passages": req.include_passages,
+            "include_code": req.include_code,
+        }
+        try:
+            return await anyio.to_thread.run_sync(
+                lambda: mcp.dispatch_tool("build_context", args, client_ip=ip)
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+
+    @app.get("/api/hermes-config")
+    async def api_hermes_config(request: Request) -> dict[str, Any]:
+        """Return safe Hermes client configuration templates using ${PGIS_API_TOKEN}."""
+        _verify_auth(request, config)
+        urls = config.endpoint_urls()
+        lan_mcp = urls["lan_mcp"]
+        return {
+            "lan_mcp_url": lan_mcp,
+            "local_mcp_url": urls["local_mcp"],
+            "token_file": str(config.token_path),
+            "hermes_cli_command": (
+                f"hermes mcp add papergraph --url {lan_mcp} --auth header"
+            ),
+            "config_yaml_snippet": (
+                "mcp_servers:\n"
+                "  papergraph:\n"
+                f"    url: {lan_mcp}\n"
+                "    headers:\n"
+                '      Authorization: "Bearer ${PGIS_API_TOKEN}"\n'
+                "    connect_timeout: 15\n"
+                "    timeout: 30\n"
+            ),
+        }
+
+    return app
+
+
+def run_server(config: PGISConfig) -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    )
+    urls = config.endpoint_urls()
+    logger.info(
+        "Starting PGIS v%s on %s:%d (LAN MCP: %s, token file: %s)",
+        __version__,
+        config.host,
+        config.port,
+        urls["lan_mcp"],
+        config.token_path,
+    )
+    app = create_app(config)
+    uv_kwargs: dict[str, Any] = {
+        "host": config.host,
+        "port": config.port,
+        "log_level": "info",
+    }
+    if config.ssl_certfile and config.ssl_keyfile:
+        uv_kwargs["ssl_certfile"] = config.ssl_certfile
+        uv_kwargs["ssl_keyfile"] = config.ssl_keyfile
+    uvicorn.run(app, **uv_kwargs)

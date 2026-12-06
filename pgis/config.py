@@ -1,0 +1,172 @@
+"""Configuration and credential management for PaperGraph Intelligence Service."""
+
+from __future__ import annotations
+
+import os
+import secrets
+import socket
+from dataclasses import dataclass
+from pathlib import Path
+
+DEFAULT_HOST = "0.0.0.0"
+DEFAULT_PORT = 8787
+DEFAULT_NEO4J_URI = "bolt://localhost:7687"
+DEFAULT_NEO4J_USER = "neo4j"
+DEFAULT_NEO4J_PASSWORD = "password123"
+DEFAULT_DB_PATH = Path("/mnt/nvme_staging/paper_processor_data/papers.db")
+DEFAULT_TOKEN_PATH = Path.home() / ".config" / "paper_processor" / "pgis.token"
+DEFAULT_PID_PATH = Path.home() / ".config" / "paper_processor" / "pgis.pid"
+DEFAULT_LOG_PATH = Path.home() / ".config" / "paper_processor" / "pgis.log"
+
+SUPPORTED_TOKEN_BUDGETS = (512, 1024, 2048, 4096, 8192, 16384)
+
+
+def detect_lan_ip() -> str:
+    """Return the primary non-loopback LAN IPv4 address if available."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return ip
+    except OSError:
+        pass
+    try:
+        host_ip = socket.gethostbyname(socket.gethostname())
+        if host_ip and not host_ip.startswith("127."):
+            return host_ip
+    except OSError:
+        pass
+    return "127.0.0.1"
+
+
+def load_or_create_token(token_path: Path = DEFAULT_TOKEN_PATH) -> str:
+    """Load PGIS API token from env or token file, generating one with 0600 perms if absent."""
+    env_token = os.environ.get("PGIS_API_TOKEN", "").strip()
+    if env_token:
+        return env_token
+
+    token_path = Path(token_path).expanduser()
+    if token_path.exists():
+        existing = token_path.read_text(encoding="utf-8").strip()
+        if existing:
+            return existing
+
+    token_path.parent.mkdir(parents=True, exist_ok=True)
+    token = f"pgis_{secrets.token_urlsafe(32)}"
+    fd = os.open(str(token_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(token + "\n")
+    except Exception:
+        os.close(fd)
+        raise
+    return token
+
+
+@dataclass(frozen=True)
+class PGISConfig:
+    host: str = DEFAULT_HOST
+    port: int = DEFAULT_PORT
+    neo4j_uri: str = DEFAULT_NEO4J_URI
+    neo4j_user: str = DEFAULT_NEO4J_USER
+    neo4j_password: str = DEFAULT_NEO4J_PASSWORD
+    db_path: Path = DEFAULT_DB_PATH
+    api_token: str = ""
+    token_path: Path = DEFAULT_TOKEN_PATH
+    ssl_certfile: str | None = None
+    ssl_keyfile: str | None = None
+    query_timeout_s: float = 8.0
+    max_traversal_depth: int = 3
+    max_hub_degree: int = 500
+    max_results: int = 50
+    cache_ttl_s: float = 30.0
+    stats_cache_ttl_s: float = 15.0
+    ensure_fulltext_indexes: bool = True
+    allow_unauthenticated_localhost: bool = False
+
+    @classmethod
+    def from_env(
+        cls,
+        *,
+        host: str | None = None,
+        port: int | None = None,
+        token: str | None = None,
+        db_path: str | Path | None = None,
+        neo4j_uri: str | None = None,
+        ssl_certfile: str | None = None,
+        ssl_keyfile: str | None = None,
+        ensure_fulltext_indexes: bool | None = None,
+    ) -> PGISConfig:
+        token_path = Path(
+            os.environ.get("PGIS_TOKEN_FILE", str(DEFAULT_TOKEN_PATH))
+        ).expanduser()
+        resolved_token = (token or "").strip() or load_or_create_token(token_path)
+
+        env_db = os.environ.get("PAPER_PROCESSOR_DB", "")
+        resolved_db = Path(db_path or env_db or DEFAULT_DB_PATH).expanduser()
+
+        def _float_env(name: str, default: float) -> float:
+            raw = os.environ.get(name, "").strip()
+            if not raw:
+                return default
+            try:
+                return float(raw)
+            except ValueError:
+                return default
+
+        def _int_env(name: str, default: int) -> int:
+            raw = os.environ.get(name, "").strip()
+            if not raw:
+                return default
+            try:
+                return int(raw)
+            except ValueError:
+                return default
+
+        def _bool_env(name: str, default: bool) -> bool:
+            raw = os.environ.get(name, "").strip().lower()
+            if not raw:
+                return default
+            return raw in ("1", "true", "yes", "on")
+
+        return cls(
+            host=host or os.environ.get("PGIS_HOST", DEFAULT_HOST),
+            port=port if port is not None else _int_env("PGIS_PORT", DEFAULT_PORT),
+            neo4j_uri=neo4j_uri or os.environ.get("NEO4J_URI", DEFAULT_NEO4J_URI),
+            neo4j_user=os.environ.get("NEO4J_USER", DEFAULT_NEO4J_USER),
+            neo4j_password=os.environ.get("NEO4J_PASSWORD", DEFAULT_NEO4J_PASSWORD),
+            db_path=resolved_db,
+            api_token=resolved_token,
+            token_path=token_path,
+            ssl_certfile=ssl_certfile or os.environ.get("PGIS_SSL_CERTFILE") or None,
+            ssl_keyfile=ssl_keyfile or os.environ.get("PGIS_SSL_KEYFILE") or None,
+            query_timeout_s=max(1.0, _float_env("PGIS_QUERY_TIMEOUT", 8.0)),
+            max_traversal_depth=max(1, min(4, _int_env("PGIS_MAX_DEPTH", 3))),
+            max_hub_degree=max(20, _int_env("PGIS_MAX_HUB_DEGREE", 500)),
+            max_results=max(5, min(100, _int_env("PGIS_MAX_RESULTS", 50))),
+            cache_ttl_s=max(0.0, _float_env("PGIS_CACHE_TTL", 30.0)),
+            stats_cache_ttl_s=max(2.0, _float_env("PGIS_STATS_CACHE_TTL", 15.0)),
+            ensure_fulltext_indexes=(
+                ensure_fulltext_indexes
+                if ensure_fulltext_indexes is not None
+                else _bool_env("PGIS_ENSURE_INDEXES", True)
+            ),
+            allow_unauthenticated_localhost=_bool_env(
+                "PGIS_ALLOW_UNAUTH_LOCALHOST", False
+            ),
+        )
+
+    @property
+    def scheme(self) -> str:
+        return "https" if (self.ssl_certfile and self.ssl_keyfile) else "http"
+
+    def endpoint_urls(self) -> dict[str, str]:
+        lan_ip = detect_lan_ip()
+        return {
+            "local_mcp": f"{self.scheme}://127.0.0.1:{self.port}/mcp",
+            "lan_mcp": f"{self.scheme}://{lan_ip}:{self.port}/mcp",
+            "local_base": f"{self.scheme}://127.0.0.1:{self.port}",
+            "lan_base": f"{self.scheme}://{lan_ip}:{self.port}",
+            "lan_ip": lan_ip,
+        }

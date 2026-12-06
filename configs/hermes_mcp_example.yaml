@@ -1,0 +1,28 @@
+# PaperGraph Intelligence Service (PGIS) — Hermes Agent Client Configuration
+#
+# Use this on any Linux/macOS/Windows machine on the same LAN running Hermes Agent.
+# Replace 192.168.1.85 with the actual LAN IP of the Paper Processor host.
+#
+# 1. On the Paper Processor host, inspect the generated token:
+#      .venv/bin/python -m pgis token --show
+#    (Stored with mode 0600 in ~/.config/paper_processor/pgis.token)
+#
+# 2. On each Hermes Agent client machine, export the token in ~/.hermes/.env
+#    (or your shell environment) so secrets stay out of config.yaml:
+#      PGIS_API_TOKEN="pgis_<paste-token-here>"
+#
+# 3. Either merge the block below into ~/.hermes/config.yaml OR run:
+#      hermes mcp add papergraph --url http://192.168.1.85:8787/mcp --auth header
+#      hermes mcp test papergraph
+#
+# 4. Copy skills/papergraph-research/SKILL.md to:
+#      ~/.hermes/skills/research/papergraph-research/SKILL.md
+
+mcp_servers:
+  papergraph:
+    url: http://192.168.1.85:8787/mcp
+    headers:
+      Authorization: "Bearer ${PGIS_API_TOKEN}"
+    connect_timeout: 15
+    timeout: 30
+    enabled: true
