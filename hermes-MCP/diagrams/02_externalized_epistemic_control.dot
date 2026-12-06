@@ -1,0 +1,47 @@
+digraph externalized_epistemic_control {
+  graph [bgcolor="black" rankdir=TB fontname="Courier New"
+         label="Externalized Epistemic Control: Effective System S_t = (M_θ, G_t, R, Π, V)"
+         labelloc=t fontcolor="#00FF41" fontsize=16 pad=0.5 nodesep=0.45 ranksep=0.6];
+  node  [style=filled fillcolor="#0a0a0a" fontname="Courier New"
+         fontsize=10.5 penwidth=2.0];
+  edge  [fontname="Courier New" fontsize=9.5 penwidth=2.0];
+
+  task [label="Scientific / Technical Research Task\n(Identical prompt, documents, model, context window)" color="#FFFFFF" fontcolor="#FFFFFF" shape=box];
+
+  subgraph cluster_external {
+    label="EXTERNALIZED COGNITIVE & EPISTEMIC INFRASTRUCTURE (Modified in commit 2e9fa9d)"; fontcolor="#00FF41"; color="#00FF41"; style=bold;
+
+    G [label="G_t — Persistent Scientific Memory\nLive Neo4j (~382K nodes, ~13.1M rels)\n+ SQLite WAL (~33.5K papers + OCR)\nContinuous autonomous ingestion" color="#00FFFF" fontcolor="#00FFFF" shape=cylinder];
+
+    subgraph cluster_R {
+      label="R — PGIS Retrieval & Epistemic Labeling Infrastructure (Server-Side)"; fontcolor="#7FFF00"; color="#7FFF00"; style=dashed;
+      r_graph [label="Graph Interface (pgis/graph_store.py)\n• provenance_legend on expand & connections\n• Explicit vs lexical-inferred link separation\n• entity_type: Concept (not a paper title)" color="#7FFF00" fontcolor="#7FFF00" shape=box];
+      r_doc   [label="Document Store (pgis/doc_store.py)\n• Improved paper-title extraction\n• Rejects generic meta-phrases\n  (e.g. 'the X Research Paper')" color="#7FFF00" fontcolor="#7FFF00" shape=box];
+      r_ret   [label="Retrieval Engine (pgis/retrieval.py)\n• Unambiguous entity prefixes:\n  Concept:X · Algorithm:Y · Paper(file:Z)" color="#7FFF00" fontcolor="#7FFF00" shape=box];
+      r_ctx   [label="Context Builder (pgis/context_builder.py)\n• [LEXICAL_INFERRED — NOT ENTAILMENT]\n• [EXPLICIT_EXTRACTION]\n• [Extracted Proposition/Theorem | file:...]\n• Token-budgeted K_q=(C,E,R,A,L,P)" color="#00FF41" fontcolor="#00FF41" shape=component penwidth=2.5];
+
+      r_graph -> r_ret [color="#7FFF00"];
+      r_doc   -> r_ret [color="#7FFF00"];
+      r_ret   -> r_ctx [color="#00FF41"];
+    }
+
+    Pi [label="Π — Hermes Reasoning Policy (Client-Side SKILL.md v0.2.0)\n• 6 Required Epistemic Categories\n• 12 Non-Negotiable Epistemic Rules\n  (training vs inference, trend vs universal law,\n   concept vs paper title, relevance != entailment)\n• Certainty Downgrade Rule" color="#FF00FF" fontcolor="#FF00FF" shape=component];
+
+    V [label="V — Evidence Verification Procedure\n• Verbatim check via get_source_passage\n• Mandatory 6-Point Final Evidence Audit\n(Caveat: still executed by M_θ, not an\n independent formal scientific verifier)" color="#FFFF00" fontcolor="#FFFF00" shape=diamond];
+
+    G -> r_graph [color="#00FFFF"];
+    G -> r_doc   [color="#00FFFF"];
+  }
+
+  M [label="M_θ — Frozen Neural Reasoner\ne.g. Qwen3:4B (θ held strictly constant)\nZero retraining · Zero parameter growth" color="#FF6600" fontcolor="#FF6600" shape=box penwidth=2.5];
+
+  out [label="Revised Scientific Report + Preserved Raw MCP Trace\nResearch Hypothesis:  S(S_revised) > S(S_original)\nEvaluated across 8 explicit scientific rigor criteria" color="#00FF41" fontcolor="#00FF41" shape=box penwidth=2.5];
+
+  task  -> Pi    [label="load policy" color="#FF00FF" fontcolor="#FF00FF"];
+  task  -> r_ret [label="MCP query" color="#7FFF00" fontcolor="#7FFF00"];
+  r_ctx -> M     [label="labeled K_{q,t}" color="#00FF41" fontcolor="#00FF41"];
+  Pi    -> M     [label="epistemic rules" color="#FF00FF" fontcolor="#FF00FF"];
+  M     -> V     [label="draft claims" color="#FFFF00" fontcolor="#FFFF00"];
+  V     -> r_doc [label="get_source_passage\n(verify verbatim)" color="#00FFFF" fontcolor="#00FFFF" style=dashed];
+  V     -> out   [label="downgraded &\naudited output" color="#00FF41" fontcolor="#00FF41"];
+}

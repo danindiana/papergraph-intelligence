@@ -1,0 +1,65 @@
+digraph provenance_and_epistemic_pipeline {
+  graph [bgcolor="black" rankdir=LR fontname="Courier New"
+         label="PGIS Provenance Classification & Epistemic Labeling Pipeline (Commit 2e9fa9d)"
+         labelloc=t fontcolor="#00FF41" fontsize=16 pad=0.5 nodesep=0.35 ranksep=0.6];
+  node  [style=filled fillcolor="#0a0a0a" fontname="Courier New"
+         fontsize=10 penwidth=2.0];
+  edge  [fontname="Courier New" fontsize=9 penwidth=1.8];
+
+  subgraph cluster_raw {
+    label="1. Raw Graph & Document Store Signals"; fontcolor="#00FFFF"; color="#00FFFF"; style=dashed;
+    s_struct [label="Paper-Structure Edges\nDEFINES · PROPOSES\nFORMALISES · PROVIDES_CODE" color="#00FF41" fontcolor="#00FF41" shape=box];
+    s_lex    [label="Lexical Co-Occurrence Edges\nREFERS_TO · IMPLEMENTS · MENTIONS\n(~13M heuristic graph edges)" color="#FF4444" fontcolor="#FF4444" shape=box];
+    s_conc   [label="Neo4j :Concept Nodes\n+ defining papers" color="#00FFFF" fontcolor="#00FFFF" shape=box];
+    s_ext    [label="LLM-Extracted Artifacts\n:Theorem · :Algorithm\nSQLite summaries" color="#FF9900" fontcolor="#FF9900" shape=box];
+    s_pdf    [label="Verbatim PDF / OCR Text\npdf_path · ocr_cache" color="#7FFF00" fontcolor="#7FFF00" shape=box];
+  }
+
+  subgraph cluster_labels {
+    label="2. PGIS Explicit Provenance Tags (pgis/context_builder.py & retrieval.py)"; fontcolor="#FFFF00"; color="#FFFF00"; style=bold;
+    l_exp  [label="[EXPLICIT_EXTRACTION]\nPaper(file:...) -[DEFINES]-> Concept:..." color="#00FF41" fontcolor="#00FF41" shape=note];
+    l_lex  [label="[LEXICAL_INFERRED — NOT ENTAILMENT]\nConcept:A -[REFERS_TO]-> Concept:B\n(Discovery aid ONLY, never causal proof)" color="#FF4444" fontcolor="#FF4444" shape=note penwidth=2.5];
+    l_conc [label="[Concept | defined in file:2509.08755.pdf]\nentity_type: Concept (not a paper title)" color="#00FFFF" fontcolor="#00FFFF" shape=note];
+    l_ext  [label="[Extracted Proposition/Theorem | file:...]\n[Extracted Algorithm | file:...]\n[Extracted Paper Summary | status | title:...]" color="#FF9900" fontcolor="#FF9900" shape=note];
+    l_verb [label="verbatim_pdf_passage /\nverbatim_pdf_ocr_cache\n(via get_source_passage)" color="#7FFF00" fontcolor="#7FFF00" shape=note];
+
+    s_struct -> l_exp  [color="#00FF41"];
+    s_lex    -> l_lex  [color="#FF4444"];
+    s_conc   -> l_conc [color="#00FFFF"];
+    s_ext    -> l_ext  [color="#FF9900"];
+    s_pdf    -> l_verb [color="#7FFF00"];
+  }
+
+  packet [label="Token-Budgeted Packet\nK_q = (C, E, R, A, L, P)\nWrapped in:\n<<<UNTRUSTED_SCIENTIFIC_CORPUS_DATA>>>\n\nProvenance (P):\ntitle:\"...\" | file:... | arXiv:... | hash:..." color="#FFFFFF" fontcolor="#FFFFFF" shape=component penwidth=2.2];
+
+  l_exp  -> packet [color="#00FF41"];
+  l_lex  -> packet [color="#FF4444"];
+  l_conc -> packet [color="#00FFFF"];
+  l_ext  -> packet [color="#FF9900"];
+  l_verb -> packet [color="#7FFF00"];
+
+  subgraph cluster_cats {
+    label="3. Hermes 6 Epistemic Categories + Audit (SKILL.md v0.2.0)"; fontcolor="#FF00FF"; color="#FF00FF"; style=dashed;
+    c1 [label="1. Directly Supported Claims\n(verified via verbatim passage)" color="#00FF41" fontcolor="#00FF41" shape=box];
+    c2 [label="2. Logically Derived Conclusions\n(explicit premises -> deduction)" color="#7FFF00" fontcolor="#7FFF00" shape=box];
+    c3 [label="3. Structural Analogies\n(parallel != identical mechanism)" color="#00FFFF" fontcolor="#00FFFF" shape=box];
+    c4 [label="4. Unverified Hypotheses\n(plausible, lacks direct proof)" color="#FFFF00" fontcolor="#FFFF00" shape=box];
+    c5 [label="5. Contested Propositions\n(bounds, failure modes, caveats)" color="#FF9900" fontcolor="#FF9900" shape=box];
+    c6 [label="6. Unknown Information\n(corpus gaps & closed-model internals)" color="#FF4444" fontcolor="#FF4444" shape=box];
+    audit [label="6-Point Final Evidence Audit\n+ Certainty Downgrade Rule\n(Unverified -> downgrade, never fabricate)" color="#FF00FF" fontcolor="#FF00FF" shape=diamond penwidth=2.2];
+
+    c1 -> audit [color="#00FF41"];
+    c2 -> audit [color="#7FFF00"];
+    c3 -> audit [color="#00FFFF"];
+    c4 -> audit [color="#FFFF00"];
+    c5 -> audit [color="#FF9900"];
+    c6 -> audit [color="#FF4444"];
+  }
+
+  packet -> c1 [color="#FFFFFF"];
+  packet -> c2 [color="#FFFFFF"];
+  packet -> c3 [color="#FFFFFF"];
+  packet -> c4 [color="#FFFFFF"];
+  packet -> c5 [color="#FFFFFF"];
+  packet -> c6 [color="#FFFFFF"];
+}
