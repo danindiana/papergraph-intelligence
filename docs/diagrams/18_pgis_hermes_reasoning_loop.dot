@@ -1,0 +1,41 @@
+digraph pgis_hermes_reasoning_loop {
+  graph [bgcolor="black" rankdir=TB fontname="Courier New"
+         label="Hermes Agent + PaperGraph Research Skill — Bounded Scientific Reasoning Loop"
+         labelloc=t fontcolor="#00FF41" fontsize=16 pad=0.5];
+  node  [style=filled fillcolor="#0a0a0a" fontname="Courier New"
+         fontsize=11 penwidth=2.0];
+  edge  [fontname="Courier New" fontsize=10 penwidth=2.0];
+
+  task [label="Incoming Technical / Scientific Task\non any LAN computer" color="#FFFFFF" fontcolor="#FFFFFF" shape=box];
+  mode [label="Model supports\nnative MCP tool calling?" color="#FFFF00" fontcolor="#FFFF00" shape=diamond];
+  task -> mode [color="#FFFFFF"];
+
+  subgraph cluster_hermes {
+    label="Hermes Agent + skills/papergraph-research/SKILL.md"; fontcolor="#00FF41"; color="#00FF41"; style=dashed;
+    rel  [label="1. Assess Scientific Relevance\n(skip trivial chores to save budget)" color="#00FF41" fontcolor="#00FF41" shape=diamond];
+    init [label="2. Initial Retrieval\nmcp__papergraph__build_context(\n  question, token_budget, focus)" color="#00FFFF" fontcolor="#00FFFF" shape=component];
+    reas [label="3. Reason with K_{q,t}\nDistinguish verbatim vs extracted\nvs lexical-inferred graph edges" color="#7FFF00" fontcolor="#7FFF00" shape=box];
+    gap  [label="4. Unresolved Gap?\n(max 1-3 bounded rounds)" color="#FFFF00" fontcolor="#FFFF00" shape=diamond];
+    fup  [label="Targeted Follow-Up Tools\n• expand_concept / find_connections\n• find_counterevidence\n• get_source_passage (verify quotes)" color="#FF9900" fontcolor="#FF9900" shape=component];
+    done [label="5. Complete Task\nCited papers (hash/arXiv/DOI),\nhonest about corpus gaps" color="#00FF41" fontcolor="#00FF41" shape=box penwidth=2.5];
+
+    rel  -> init [label="scientific /\nalgorithmic" color="#00FF41" fontcolor="#00FF41"];
+    rel  -> done [label="trivial chore\n(no tool call)" color="#888888" fontcolor="#888888" style=dashed];
+    init -> reas [color="#00FFFF"];
+    reas -> gap  [color="#7FFF00"];
+    gap  -> fup  [label="yes" color="#FF9900" fontcolor="#FF9900"];
+    fup  -> reas [label="updated\nevidence" color="#FF9900" fontcolor="#FF9900"];
+    gap  -> done [label="sufficient" color="#00FF41" fontcolor="#00FF41"];
+  }
+
+  subgraph cluster_fallback {
+    label="Non-Tool-Calling Local LLM Fallback"; fontcolor="#CC66FF"; color="#CC66FF"; style=dashed;
+    aug [label="python -m pgis.ollama_augment\nPOST /api/context -> K_{q,t}" color="#CC66FF" fontcolor="#CC66FF" shape=component];
+    inj [label="Inject K_{q,t} into System/User Prompt\n-> Local Ollama /api/chat" color="#CC66FF" fontcolor="#CC66FF" shape=box];
+    aug -> inj [color="#CC66FF"];
+  }
+
+  mode -> rel [label="yes (Hermes MCP)" color="#00FF41" fontcolor="#00FF41"];
+  mode -> aug [label="no (retrieval-first)" color="#CC66FF" fontcolor="#CC66FF"];
+  inj  -> done [color="#CC66FF"];
+}

@@ -1,0 +1,53 @@
+digraph pgis_hybrid_retrieval {
+  graph [bgcolor="black" rankdir=TB fontname="Courier New"
+         label="PGIS Hybrid Scientific Retrieval, Hub Protection & Zero-Restart Live Freshness"
+         labelloc=t fontcolor="#00FF41" fontsize=16 pad=0.5];
+  node  [style=filled fillcolor="#0a0a0a" fontname="Courier New"
+         fontsize=11 penwidth=2.0];
+  edge  [fontname="Courier New" fontsize=10 penwidth=2.0];
+
+  q [label="Agent Query q + Budget B_i\n(e.g. 'neural credit assignment')" color="#FF00FF" fontcolor="#FF00FF" shape=box];
+  wm [label="Freshness Watermark Check\n(neo4j_latest | sqlite_latest | count)\nauto-invalidates TTL cache on new ingest" color="#FFFF00" fontcolor="#FFFF00" shape=diamond];
+  san [label="Lucene Query Sanitizer\n(escapes math/code syntax:\nO(n log n), C++20, ->)" color="#00FF41" fontcolor="#00FF41" shape=box];
+
+  q -> wm -> san [color="#00FF41"];
+
+  subgraph cluster_neo4j {
+    label="Neo4j READ_ACCESS (timeout=8s, parameterized)"; fontcolor="#00FFFF"; color="#00FFFF"; style=dashed;
+    ft_p [label="pgis_paper_ft\nPaper BM25" color="#00FFFF" fontcolor="#00FFFF" shape=component];
+    ft_c [label="pgis_concept_ft\nConcept -> DEFINES -> Paper" color="#00FFFF" fontcolor="#00FFFF" shape=component];
+    ft_t [label="pgis_theorem_ft\nTheorem -> PROPOSES -> Paper" color="#00FFFF" fontcolor="#00FFFF" shape=component];
+    ft_a [label="pgis_algorithm_ft\nAlgorithm -> FORMALISES -> Paper" color="#00FFFF" fontcolor="#00FFFF" shape=component];
+    hub  [label="Hub-Protected Expansion\n• skip name='' & len < 3\n• degree <= max_hub_degree (500)\n• DISTINCT edges · depth <= 3" color="#FF9900" fontcolor="#FF9900" shape=octagon];
+    ft_c -> hub [color="#FF9900"];
+  }
+
+  san -> ft_p [color="#00FFFF"];
+  san -> ft_c [color="#00FFFF"];
+  san -> ft_t [color="#00FFFF"];
+  san -> ft_a [color="#00FFFF"];
+
+  subgraph cluster_sqlite {
+    label="SQLite Read-Only (mode=ro, WAL-safe)"; fontcolor="#7FFF00"; color="#7FFF00"; style=dashed;
+    enrich [label="Primary-Key Enrichment\nby paper_hash:\nsummary_md, logic_md, extras_md\n+ sections_completed status" color="#7FFF00" fontcolor="#7FFF00" shape=component];
+    delta  [label="Live Ingestion Delta Merge\nWHERE updated_at > neo4j_latest\n(surfaces brand-new papers\nwith ZERO restart)" color="#00FF41" fontcolor="#00FF41" shape=component penwidth=2.5];
+    pass   [label="Safe Source Passage Lookup\nocr_cache -> DB-registered pdf_path\n(never arbitrary filesystem paths)" color="#7FFF00" fontcolor="#7FFF00" shape=note];
+  }
+
+  rank [label="Multi-Signal Ranking & Completeness Filter\n• excludes incomplete extractions by default\n• tags graph_links_pending & provenance" color="#FFFF00" fontcolor="#FFFF00" shape=box];
+
+  ft_p -> rank [color="#00FFFF"];
+  ft_c -> rank [color="#00FFFF"];
+  ft_t -> rank [color="#00FFFF"];
+  ft_a -> rank [color="#00FFFF"];
+  hub  -> rank [color="#FF9900"];
+
+  san  -> delta  [label="recent window" color="#00FF41" fontcolor="#00FF41" style=dashed];
+  rank -> enrich [color="#7FFF00"];
+  delta -> enrich [label="merge new\npapers" color="#00FF41" fontcolor="#00FF41"];
+  enrich -> pass [label="top papers\n(if budget >= 1024)" color="#7FFF00" fontcolor="#7FFF00" style=dashed];
+
+  out [label="Structured Results / K_q Knowledge Packet\n(epistemic labels + freshness timestamps)" color="#FF00FF" fontcolor="#FF00FF" shape=box penwidth=2.5];
+  enrich -> out [color="#00FF41"];
+  pass   -> out [color="#00FF41"];
+}

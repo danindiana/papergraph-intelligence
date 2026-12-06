@@ -1,0 +1,48 @@
+digraph pgis_knowledge_packet_budget {
+  graph [bgcolor="black" rankdir=LR fontname="Courier New"
+         label="Token-Budgeted Scientific Knowledge Packet: K_q = (C, E, R, A, L, P)"
+         labelloc=t fontcolor="#00FF41" fontsize=16 pad=0.5];
+  node  [style=filled fillcolor="#0a0a0a" fontname="Courier New"
+         fontsize=11 penwidth=2.0];
+  edge  [fontname="Courier New" fontsize=10 penwidth=2.0];
+
+  subgraph cluster_input {
+    label="Budget & Focus Control"; fontcolor="#FF00FF"; color="#FF00FF"; style=dashed;
+    budgets [label="Supported Token Budgets\n• 512 / 1,024  (4K-8K SLMs)\n• 2,048 / 4,096 (16K-32K models)\n• 8,192 / 16,384 (deep surveys)" color="#FF00FF" fontcolor="#FF00FF" shape=box];
+    focus [label="Allocation Focus Profiles\n• balanced (default)\n• theory   (C+E heavy)\n• methods  (algorithms/code)\n• critique (A+L heavy)" color="#CC66FF" fontcolor="#CC66FF" shape=box];
+    budgets -> focus [style=invis];
+  }
+
+  alloc [label="Deterministic CPU Token Allocator\nmax(chars/3.4, words*1.35)\nZero extra GPU inference" color="#FFFF00" fontcolor="#FFFF00" shape=diamond];
+  budgets -> alloc [color="#FF00FF"];
+  focus   -> alloc [color="#CC66FF"];
+
+  subgraph cluster_kq {
+    label="Structured Packet K_q = (C, E, R, A, L, P)"; fontcolor="#00FFFF"; color="#00FFFF"; style=dashed;
+    C [label="C · Concepts (16%)\nFormal definitions\n[extracted_concept]" color="#00FFFF" fontcolor="#00FFFF" shape=box];
+    E [label="E · Evidence (34%)\nTheorems, algorithms,\npaper findings, opt. C++" color="#00FF41" fontcolor="#00FF41" shape=box];
+    R [label="R · Relationships (12%)\nexplicit_extraction vs.\ninferred_lexical_link" color="#7FFF00" fontcolor="#7FFF00" shape=box];
+    A [label="A · Assumptions (10%)\nOpen questions &\nunverified premises" color="#FFFF00" fontcolor="#FFFF00" shape=box];
+    L [label="L · Limitations (12%)\nDocumented failure modes,\nbounds & trade-offs" color="#FF6600" fontcolor="#FF6600" shape=box];
+    P [label="P · Provenance (16%, guaranteed)\npaper_hash, arXiv/DOI, processed_at,\nextractor model, verbatim excerpt" color="#FF00FF" fontcolor="#FF00FF" shape=box penwidth=2.5];
+  }
+
+  alloc -> C [color="#00FFFF"];
+  alloc -> E [color="#00FF41"];
+  alloc -> R [color="#7FFF00"];
+  alloc -> A [color="#FFFF00"];
+  alloc -> L [color="#FF6600"];
+  alloc -> P [color="#FF00FF"];
+
+  guard [label="Hard Budget & Safety Framing\n• Provenance (P) reserved first\n• Epistemic notice header\n• <<<UNTRUSTED_SCIENTIFIC_CORPUS_DATA>>>\n  prevents prompt injection" color="#00FF41" fontcolor="#00FF41" shape=component penwidth=2.5];
+
+  C -> guard [color="#00FFFF"];
+  E -> guard [color="#00FF41"];
+  R -> guard [color="#7FFF00"];
+  A -> guard [color="#FFFF00"];
+  L -> guard [color="#FF6600"];
+  P -> guard [color="#FF00FF"];
+
+  out [label="y_{i,t} = M_{theta_i}(q, K_{q,t})\nWeights unchanged: theta_{i,t+1} = theta_{i,t}" color="#FFFFFF" fontcolor="#FFFFFF" shape=box];
+  guard -> out [color="#00FF41"];
+}
