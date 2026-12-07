@@ -30,6 +30,11 @@ from neo4j_viz.neo4j_importer import (
     parse_logic_theorems,
 )
 from paper_consolidator import ALGO_VERSION, SCHEMA_VERSION
+from paper_consolidator.auditor import KnowledgeIntegrityAuditor
+from paper_consolidator.claims import (
+    ConflictCandidateGenerator,
+    extract_claims_from_paper,
+)
 from paper_consolidator.config import ConsolidatorConfig
 from paper_consolidator.epistemic import (
     classify_entity_epistemics,
@@ -43,6 +48,7 @@ from paper_consolidator.mechanism_miner import MechanismMiner
 from paper_consolidator.mechanisms import MechanismEngine
 from paper_consolidator.neo4j_sync import DerivedGraphProjector
 from paper_consolidator.provenance import ProvenanceReconciler
+from paper_consolidator.repair import CanonicalRepairEngine
 from paper_consolidator.resolver import EntityResolver
 from paper_consolidator.store import ConsolidationStore, now_iso
 from pgis.doc_store import MIN_USABLE_SECTIONS, extract_title_and_ids
@@ -122,6 +128,9 @@ class PaperConsolidator:
         self.miner = MechanismMiner(self.store, config)
         self.provenance = ProvenanceReconciler(self.store, config)
         self.projector = DerivedGraphProjector(self.store, config)
+        self.repair = CanonicalRepairEngine(self.store)
+        self.conflicts = ConflictCandidateGenerator(self.store)
+        self.auditor = KnowledgeIntegrityAuditor(self.store, self.repair)
         self._stop_requested = False
 
     def bootstrap_foundations(self) -> dict[str, Any]:
@@ -410,6 +419,20 @@ class PaperConsolidator:
             norm["source_paper_hash"] = ph
             self.store.upsert_math_expression(norm)
 
+        # 5b. Structured scientific claim extraction (Section 10)
+        extracted_claims = extract_claims_from_paper(
+            paper_hash=ph,
+            paper_name=pname,
+            summary_md=summary_md,
+            symbolic_logic_md=logic_md,
+            concept_names=concept_names[:25],
+            theorems=theorems[:5],
+            canonical_title=ids.get("title") or "",
+            max_claims=8,
+        )
+        for clm in extracted_claims:
+            self.store.upsert_claim(clm)
+
         # 6. Persist completed checkpoint
         self.store.upsert_checkpoint(
             paper_hash=ph,
@@ -427,8 +450,93 @@ class PaperConsolidator:
             "paper_hash": ph,
             "concepts_resolved": concepts_resolved,
             "mechanisms_linked": mechs_linked,
+            "claims_extracted": len(extracted_claims),
             "provenance_status": prov["verification_status"],
         }
+
+    def backfill_claims_and_conflicts(
+        self, *, paper_limit: int = 250, max_edges: int = 200
+    ) -> dict[str, Any]:
+        """Extract structured claims for already-consolidated papers and build G_4 conflict candidates."""
+        conn = self._connect_papers_ro()
+        if conn is None:
+            return {"papers_scanned": 0, "claims_stored": 0, "conflicts": {}}
+        papers_scanned = 0
+        claims_stored = 0
+        try:
+            # Find consolidated papers that do not yet have claims indexed
+            cconn = self.store._connect()
+            try:
+                already = {
+                    r[0]
+                    for r in cconn.execute(
+                        "SELECT DISTINCT paper_hash FROM scientific_claims"
+                    ).fetchall()
+                }
+                ckpt_hashes = [
+                    r[0]
+                    for r in cconn.execute(
+                        "SELECT paper_hash FROM paper_checkpoints WHERE status = 'completed' ORDER BY updated_at DESC LIMIT ?",
+                        (paper_limit * 3,),
+                    ).fetchall()
+                    if r[0] not in already
+                ][:paper_limit]
+            finally:
+                cconn.close()
+
+            if ckpt_hashes:
+                placeholders = ",".join("?" for _ in ckpt_hashes)
+                rows = conn.execute(
+                    f"""
+                    SELECT paper_hash, paper_name, summary_md, symbolic_logic_md, extras_md
+                    FROM papers
+                    WHERE paper_hash IN ({placeholders})
+                    """,
+                    ckpt_hashes,
+                ).fetchall()
+                with self.store.transaction():
+                    for r in rows:
+                        concepts, theorems, _ = parse_extracted_entities(
+                            r["symbolic_logic_md"]
+                        )
+                        ids = extract_title_and_ids(
+                            r["paper_name"] or "",
+                            r["summary_md"] or "",
+                            r["extras_md"] or "",
+                        )
+                        cnames = [c["name"] for c in concepts if c.get("name")]
+                        clms = extract_claims_from_paper(
+                            paper_hash=r["paper_hash"],
+                            paper_name=r["paper_name"] or "",
+                            summary_md=r["summary_md"] or "",
+                            symbolic_logic_md=r["symbolic_logic_md"] or "",
+                            concept_names=cnames[:25],
+                            theorems=theorems[:5],
+                            canonical_title=ids.get("title") or "",
+                            max_claims=8,
+                        )
+                        for clm in clms:
+                            self.store.upsert_claim(clm)
+                            claims_stored += 1
+                        papers_scanned += 1
+        finally:
+            conn.close()
+
+        conflict_res = self.conflicts.generate_candidates(max_edges=max_edges)
+        summary = {
+            "papers_scanned": papers_scanned,
+            "claims_stored": claims_stored,
+            "conflicts": conflict_res,
+        }
+        self.store.log_activity(
+            "claims_and_conflicts_backfill",
+            (
+                f"Extracted {claims_stored} structured claim(s) from {papers_scanned} paper(s); "
+                f"generated {conflict_res.get('edges_created', 0)} G_4 conflict/support candidate(s)."
+            ),
+            summary,
+        )
+        return summary
 
     def run_batch(
         self, *, batch_size: int | None = None, sync_neo4j: bool = True
@@ -583,8 +691,22 @@ class PaperConsolidator:
                     self.store.update_control(
                         service_state="running", last_heartbeat_at=now_iso()
                     )
+                    # Separate bounded processing budgets (Section 12):
+                    # (a) New papers + historical backlog consolidation
                     self.run_batch(sync_neo4j=self.config.sync_to_neo4j)
-                    # Periodically mine emerging FormalMechanisms from consolidated concepts
+
+                    # (b) Dedicated bounded knowledge integrity audit budget every 5 cycles
+                    if cycles % 5 == 0:
+                        self.store.update_control(
+                            current_task="knowledge_integrity_audit",
+                            last_heartbeat_at=now_iso(),
+                        )
+                        self.auditor.run_audit_cycle(budget=10)
+                        self.store.update_control(
+                            current_task="idle", last_heartbeat_at=now_iso()
+                        )
+
+                    # (c) Periodic mechanism mining + G_4 conflict candidate refresh every 10 cycles
                     if cycles > 0 and cycles % 10 == 0:
                         self.store.update_control(
                             current_task="mining_formal_mechanisms",
@@ -594,9 +716,15 @@ class PaperConsolidator:
                             min_supporting_papers=3, limit=25
                         )
                         self.store.update_control(
+                            current_task="generating_conflict_candidates",
+                            last_heartbeat_at=now_iso(),
+                        )
+                        self.conflicts.generate_candidates(max_edges=80)
+                        self.store.update_control(
                             current_task="idle", last_heartbeat_at=now_iso()
                         )
-                    # Periodically index moved local PDFs and reconcile provenance every 20 cycles
+
+                    # (d) Dedicated bounded provenance repair budget every 20 cycles
                     if cycles % 20 == 0:
                         self.store.update_control(
                             current_task="indexing_pdf_inventory",

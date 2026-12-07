@@ -290,6 +290,81 @@ SEED_SCIENTIFIC_PRIMITIVES: list[dict[str, Any]] = [
 ]
 
 
+def compute_fundamentality_with_breakdown(
+    *,
+    verified_domains: list[str],
+    candidate_domains: list[str] | None = None,
+    computational_operations: list[str],
+    confirmed_supporting: int,
+    provisional_supporting: int = 0,
+    verification_status: str,
+    ambiguity_score: float = 0.0,
+    config: ConsolidatorConfig | None = None,
+) -> tuple[float, dict[str, Any]]:
+    """Configurable retrieval heuristic F(m) = w1*D + w2*C + w3*R + w4*V - w5*A (Section 8 & 17).
+
+    Protects fundamentality scores from unverified contamination:
+    - Confirmed supporting sources and verified domains carry full weight.
+    - Provisional supporting sources and candidate domains are discounted (0.25x)
+      and reported separately in the exposed breakdown.
+    - Treated strictly as an experimental retrieval heuristic, NOT scientific truth.
+    """
+    cfg = config or ConsolidatorConfig()
+    v_doms = sorted(set(d for d in verified_domains if d))
+    c_doms = sorted(set(d for d in (candidate_domains or []) if d and d not in v_doms))
+    effective_domains = len(v_doms) + 0.25 * len(c_doms)
+    d = min(1.0, effective_domains / 4.0)
+
+    c = min(1.0, len(computational_operations) / 4.0)
+    effective_support = max(0, int(confirmed_supporting)) + 0.25 * max(
+        0, int(provisional_supporting)
+    )
+    r = min(1.0, effective_support / 10.0)
+    v_map = {
+        "symbolically_verified": 1.0,
+        "verified_conditional": 0.85,
+        "computationally_tested": 0.75,
+        "candidate_available": 0.35,
+        "processed_unresolved": 0.15,
+        "rejected": 0.0,
+    }
+    v = v_map.get(verification_status, 0.25)
+    a = max(0.0, min(1.0, ambiguity_score))
+    score = (
+        cfg.w_domain_diversity * d
+        + cfg.w_compositional * c
+        + cfg.w_reusability * r
+        + cfg.w_verification * v
+        - cfg.w_ambiguity_penalty * a
+    )
+    final_score = round(max(0.0, min(1.0, score)), 4)
+    breakdown = {
+        "score": final_score,
+        "components": {
+            "domain_diversity_D": round(d, 4),
+            "compositional_C": round(c, 4),
+            "reusability_R": round(r, 4),
+            "verification_V": round(v, 4),
+            "ambiguity_penalty_A": round(a, 4),
+        },
+        "weights": {
+            "w_domain_diversity": cfg.w_domain_diversity,
+            "w_compositional": cfg.w_compositional,
+            "w_reusability": cfg.w_reusability,
+            "w_verification": cfg.w_verification,
+            "w_ambiguity_penalty": cfg.w_ambiguity_penalty,
+        },
+        "support_accounting": {
+            "confirmed_supporting_sources": max(0, int(confirmed_supporting)),
+            "provisional_supporting_sources": max(0, int(provisional_supporting)),
+            "verified_domains": v_doms,
+            "candidate_domains": c_doms,
+        },
+        "notice": "Experimental retrieval ranking heuristic; NOT an objective measure of scientific truth.",
+    }
+    return final_score, breakdown
+
+
 def compute_fundamentality_score(
     *,
     applicable_domains: list[str],
@@ -299,32 +374,23 @@ def compute_fundamentality_score(
     ambiguity_score: float = 0.0,
     config: ConsolidatorConfig | None = None,
 ) -> float:
-    """Configurable retrieval heuristic F(m) = w1*D + w2*C + w3*R + w4*V - w5*A (Section 17).
-
-    This is explicitly a configurable retrieval ranking heuristic, NOT an objective
-    measure of scientific truth or fundamentality.
-    """
-    cfg = config or ConsolidatorConfig()
-    d = min(1.0, len(set(applicable_domains)) / 4.0)
-    c = min(1.0, len(computational_operations) / 4.0)
-    r = min(1.0, (supporting_count + 1) / 10.0)
-    v_map = {
-        "symbolically_verified": 1.0,
-        "verified_conditional": 0.85,
-        "computationally_tested": 0.75,
-        "candidate_available": 0.45,
-        "processed_unresolved": 0.2,
-    }
-    v = v_map.get(verification_status, 0.3)
-    a = max(0.0, min(1.0, ambiguity_score))
-    score = (
-        cfg.w_domain_diversity * d
-        + cfg.w_compositional * c
-        + cfg.w_reusability * r
-        + cfg.w_verification * v
-        - cfg.w_ambiguity_penalty * a
+    """Backward-compatible wrapper returning the scalar heuristic score F(m)."""
+    is_verified = verification_status in (
+        "symbolically_verified",
+        "verified_conditional",
+        "computationally_tested",
     )
-    return round(max(0.0, min(1.0, score)), 4)
+    score, _ = compute_fundamentality_with_breakdown(
+        verified_domains=applicable_domains if is_verified else [],
+        candidate_domains=[] if is_verified else applicable_domains,
+        computational_operations=computational_operations,
+        confirmed_supporting=supporting_count if is_verified else 0,
+        provisional_supporting=0 if is_verified else supporting_count,
+        verification_status=verification_status,
+        ambiguity_score=ambiguity_score,
+        config=config,
+    )
+    return score
 
 
 class MechanismEngine:
@@ -879,17 +945,33 @@ class MechanismEngine:
             },
         ]
 
-        # Persist mechanisms, normalized math expressions, and INSTANTIATES_PRIMITIVE links
+        # Persist mechanisms, normalized math expressions, dependencies, and INSTANTIATES_PRIMITIVE links
         for m in mechanisms:
-            m["fundamentality_score"] = compute_fundamentality_score(
-                applicable_domains=m["applicable_domains"],
+            score, breakdown = compute_fundamentality_with_breakdown(
+                verified_domains=m["applicable_domains"],
+                candidate_domains=[],
                 computational_operations=m["computational_operations"],
-                supporting_count=len(m.get("source_entities", [])) + 2,
+                confirmed_supporting=len(m.get("source_entities", [])) + 2,
+                provisional_supporting=0,
                 verification_status=m["verification_status"],
                 ambiguity_score=0.05,
                 config=self.config,
             )
+            m["fundamentality_score"] = score
+            m["fundamentality_breakdown"] = breakdown
+            m["origin_type"] = (
+                "symbolically_verified"
+                if m["verification_status"] == "symbolically_verified"
+                else "manually_seeded"
+            )
             mid = self.store.upsert_mechanism(m)
+            if m.get("canonical_concept_id"):
+                self.store.add_dependency(
+                    "CanonicalConcept",
+                    m["canonical_concept_id"],
+                    "FormalMechanism",
+                    mid,
+                )
             for eq in m.get("equations", []):
                 norm = normalize_math_expression(
                     eq, domain_assumptions=m.get("assumptions", [])

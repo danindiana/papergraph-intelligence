@@ -62,6 +62,124 @@ FULLTEXT_INDEX_DDL = (
 )
 
 
+# Generic terms that should not independently pull unrelated theorems/algorithms
+# via Lucene OR full-text matching in default scientific retrieval mode.
+_GENERIC_EVIDENCE_STOPWORDS = frozenset(
+    {
+        "the",
+        "of",
+        "and",
+        "for",
+        "with",
+        "from",
+        "into",
+        "using",
+        "used",
+        "use",
+        "what",
+        "how",
+        "does",
+        "why",
+        "are",
+        "is",
+        "in",
+        "on",
+        "to",
+        "by",
+        "as",
+        "at",
+        "or",
+        "an",
+        "be",
+        "can",
+        "between",
+        "under",
+        "over",
+        "model",
+        "models",
+        "method",
+        "methods",
+        "approach",
+        "approaches",
+        "system",
+        "systems",
+        "based",
+        "study",
+        "analysis",
+        "framework",
+        "network",
+        "networks",
+        "neural",
+        "function",
+        "functions",
+        "algorithm",
+        "algorithms",
+        "theorem",
+        "theorems",
+        "proposition",
+        "lemma",
+        "corollary",
+        "paper",
+        "data",
+        "value",
+        "values",
+        "type",
+        "case",
+        "set",
+        "new",
+        "problem",
+        "result",
+        "results",
+        "learning",
+        "deep",
+        "machine",
+        "process",
+        "operation",
+        "operations",
+        "mechanism",
+        "mechanisms",
+        "structure",
+        "property",
+        "properties",
+    }
+)
+
+
+def _extract_informative_tokens(text: str) -> tuple[set[str], set[str]]:
+    """Return (specific_tokens, all_tokens) from a query string."""
+    all_toks = {
+        t
+        for t in re.findall(r"[a-z0-9]+", (text or "").lower())
+        if len(t) >= 2
+    }
+    specific = {t for t in all_toks if t not in _GENERIC_EVIDENCE_STOPWORDS and len(t) >= 3}
+    return specific, all_toks
+
+
+def _passes_evidence_specificity(
+    query: str, candidate_text: str, *, forensic_mode: bool = False
+) -> bool:
+    """Reject off-topic Lucene OR hits that share only generic words with the query."""
+    if forensic_mode:
+        return True
+    specific, all_toks = _extract_informative_tokens(query)
+    if not all_toks:
+        return True
+    cand_toks = set(re.findall(r"[a-z0-9]+", (candidate_text or "").lower()))
+    if specific:
+        hits = specific & cand_toks
+        if not hits:
+            # Allow prefix/stem match for e.g. activate/activation, binarize/binarized
+            for st in specific:
+                stem = st[:5] if len(st) >= 6 else st
+                if any(ct.startswith(stem) for ct in cand_toks):
+                    hits.add(st)
+        return len(hits) >= 1
+    # Query only contained generic words (e.g., "neural network"): require >= 2 query tokens
+    min_req = min(2, len(all_toks))
+    return len(all_toks & cand_toks) >= min_req
+
+
 def sanitize_lucene_query(raw: str) -> str:
     """Convert arbitrary user text into a safe, non-throwing Lucene query string."""
     cleaned = _LUCENE_SPECIAL_RE.sub(" ", raw or "")
@@ -229,7 +347,9 @@ class GraphStore:
 
     # ── Concept / Entity Search ──────────────────────────────────────────────
 
-    def search_concepts(self, query: str, limit: int = 15) -> list[dict[str, Any]]:
+    def search_concepts(
+        self, query: str, limit: int = 15, *, forensic_mode: bool = False
+    ) -> list[dict[str, Any]]:
         limit = max(1, min(self.config.max_results, limit))
         lq = sanitize_lucene_query(query)
         raw_lower = (query or "").strip().lower()
@@ -264,11 +384,12 @@ class GraphStore:
             )
             filtered_rows = []
             for r in rows:
-                noisy, _ = is_lexical_noise(
-                    r.get("name", ""), degree=int(r.get("total_degree") or 0)
-                )
-                if noisy and r.get("name", "").strip().lower() != raw_lower:
+                deg = int(r.get("total_degree") or 0)
+                noisy, reason = is_lexical_noise(r.get("name", ""), degree=deg)
+                if not forensic_mode and noisy:
                     continue
+                if noisy:
+                    r["hub_warning"] = reason
                 filtered_rows.append(r)
                 if len(filtered_rows) >= limit:
                     break
@@ -279,23 +400,35 @@ class GraphStore:
                 MATCH (c:Concept)
                 WHERE c.name IS NOT NULL AND size(trim(c.name)) >= 2
                   AND toLower(c.name) CONTAINS $exact
-                WITH c, COUNT { (c)<-[:DEFINES]-(:Paper) } AS paper_count
-                LIMIT $limit
+                WITH c, COUNT { (c)<-[:DEFINES]-(:Paper) } AS paper_count,
+                     COUNT { (c)--() } AS total_degree
+                LIMIT $fetch
                 OPTIONAL MATCH (p:Paper)-[:DEFINES]->(c)
                 RETURN 'Concept' AS entity_type,
                        c.name AS name,
                        coalesce(c.definition, '') AS description,
                        1.0 AS score,
                        paper_count,
+                       total_degree,
                        collect(DISTINCT {
                            paper_hash: p.paper_hash,
                            paper_name: p.name,
                            processed_at: p.processed_at
                        })[0..5] AS sample_papers
                 """,
-                {"exact": raw_lower, "limit": limit},
+                {"exact": raw_lower, "fetch": min(limit * 3, 60)},
             )
-            results.extend(rows)
+            for r in rows:
+                noisy, reason = is_lexical_noise(
+                    r.get("name", ""), degree=int(r.get("total_degree") or 0)
+                )
+                if not forensic_mode and noisy:
+                    continue
+                if noisy:
+                    r["hub_warning"] = reason
+                results.append(r)
+                if len(results) >= limit:
+                    break
 
         # 2. Also surface top matching Theorems and Algorithms if room
         sub_limit = max(3, limit // 3)
@@ -305,7 +438,7 @@ class GraphStore:
                 CALL db.index.fulltext.queryNodes('pgis_theorem_ft', $q, {limit: $fetch})
                 YIELD node AS t, score
                 WHERE t.name IS NOT NULL AND trim(t.name) <> ''
-                WITH t, score LIMIT $limit
+                WITH t, score LIMIT $fetch
                 OPTIONAL MATCH (p:Paper)-[:PROPOSES]->(t)
                 RETURN 'Theorem' AS entity_type,
                        t.name AS name,
@@ -318,9 +451,18 @@ class GraphStore:
                            processed_at: p.processed_at
                        })[0..3] AS sample_papers
                 """,
-                {"q": lq, "fetch": sub_limit * 2, "limit": sub_limit},
+                {"q": lq, "fetch": sub_limit * 3},
             )
-            results.extend(t_rows)
+            kept_t = [
+                r
+                for r in t_rows
+                if _passes_evidence_specificity(
+                    query,
+                    f"{r.get('name', '')} {r.get('description', '')}",
+                    forensic_mode=forensic_mode,
+                )
+            ][:sub_limit]
+            results.extend(kept_t)
 
         if self._has_ft("pgis_algorithm_ft"):
             a_rows = self._run_read(
@@ -328,7 +470,7 @@ class GraphStore:
                 CALL db.index.fulltext.queryNodes('pgis_algorithm_ft', $q, {limit: $fetch})
                 YIELD node AS a, score
                 WHERE a.name IS NOT NULL AND trim(a.name) <> ''
-                WITH a, score LIMIT $limit
+                WITH a, score LIMIT $fetch
                 OPTIONAL MATCH (p:Paper)-[:FORMALISES]->(a)
                 RETURN 'Algorithm' AS entity_type,
                        a.name AS name,
@@ -341,18 +483,30 @@ class GraphStore:
                            processed_at: p.processed_at
                        })[0..3] AS sample_papers
                 """,
-                {"q": lq, "fetch": sub_limit * 2, "limit": sub_limit},
+                {"q": lq, "fetch": sub_limit * 3},
             )
-            results.extend(a_rows)
+            kept_a = [
+                r
+                for r in a_rows
+                if _passes_evidence_specificity(
+                    query,
+                    f"{r.get('name', '')} {r.get('description', '')}",
+                    forensic_mode=forensic_mode,
+                )
+            ][:sub_limit]
+            results.extend(kept_a)
 
         results.sort(key=lambda r: float(r.get("score") or 0.0), reverse=True)
         return results[:limit]
 
     # ── Hybrid Paper Search (Fulltext + Graph Entity Aggregation) ────────────
 
-    def search_papers(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
+    def search_papers(
+        self, query: str, limit: int = 10, *, forensic_mode: bool = False
+    ) -> list[dict[str, Any]]:
         limit = max(1, min(self.config.max_results, limit))
         lq = sanitize_lucene_query(query)
+        hub_cap = self.config.max_hub_degree
         paper_scores: dict[str, dict[str, Any]] = {}
 
         def _acc(
@@ -413,17 +567,18 @@ class GraphStore:
             for r in p_rows:
                 _acc(r, 1.4, "paper_fulltext")
 
-        # Signal 2: Concepts -> Defining Papers (hub-safe)
+        # Signal 2: Concepts -> Defining Papers (hub-safe; skips lexical super-hubs in default mode)
         if self._has_ft("pgis_concept_ft"):
             c_rows = self._run_read(
                 """
-                CALL db.index.fulltext.queryNodes('pgis_concept_ft', $q, {limit: 20})
+                CALL db.index.fulltext.queryNodes('pgis_concept_ft', $q, {limit: 25})
                 YIELD node AS c, score
                 WHERE c.name IS NOT NULL AND size(trim(c.name)) >= 3
-                WITH c, score
+                WITH c, score, COUNT { (c)--() } AS total_degree
+                WHERE $forensic OR total_degree <= $hub_cap
                 MATCH (p:Paper)-[:DEFINES]->(c)
                 WHERE p.paper_hash IS NOT NULL
-                WITH p, c.name AS cname, score
+                WITH p, c.name AS cname, score, total_degree
                 LIMIT 120
                 RETURN DISTINCT p.paper_hash AS paper_hash,
                        p.name AS paper_name,
@@ -436,11 +591,16 @@ class GraphStore:
                        p.limitations AS limitations,
                        left(coalesce(p.extras, ''), 400) AS extras,
                        score,
-                       cname
+                       cname,
+                       total_degree
                 """,
-                {"q": lq},
+                {"q": lq, "hub_cap": hub_cap, "forensic": forensic_mode},
             )
             for r in c_rows:
+                if not forensic_mode and is_lexical_noise(
+                    r.get("cname", ""), degree=int(r.get("total_degree") or 0)
+                )[0]:
+                    continue
                 _acc(r, 1.1, "defined_concept", f"Concept:{r['cname']}")
 
         # Signal 3: Theorems -> Proposing Papers
@@ -541,6 +701,7 @@ class GraphStore:
         limit: int = 20,
         relationship_types: list[str] | None = None,
         max_hub_degree: int | None = None,
+        forensic_mode: bool = False,
     ) -> dict[str, Any]:
         depth = max(1, min(2, int(depth)))
         limit = max(1, min(self.config.max_results, int(limit)))
@@ -553,19 +714,44 @@ class GraphStore:
             else set(_VALID_REL_TYPES)
         )
 
-        # Resolve seed concept (exact case-insensitive match first, else top fulltext match)
-        seed = self._resolve_concept(concept)
+        # Resolve seed concept (hub-safe by default; raw legacy nodes accessible in forensic_mode)
+        seed = self._resolve_concept(
+            concept, forensic_mode=forensic_mode, max_hub_degree=hub_cap
+        )
         if seed is None:
             return {
                 "found": False,
                 "query": concept,
+                "retrieval_mode": "forensic_raw_legacy"
+                if forensic_mode
+                else "scientific_default",
                 "error": "No matching concept found in graph.",
+            }
+        if seed.get("suppressed_hub"):
+            return {
+                "found": False,
+                "suppressed_hub": True,
+                "query": concept,
+                "retrieval_mode": "scientific_default",
+                "suppressed_concept": {
+                    "name": seed["name"],
+                    "degree": int(seed.get("degree") or 0),
+                    "reason": seed.get("reason", "lexical_hub"),
+                },
+                "error": (
+                    f"Concept '{seed['name']}' is suppressed in default scientific retrieval mode "
+                    f"(reason={seed.get('reason')}, degree={seed.get('degree')}) to prevent legacy "
+                    "lexical super-hub pollution. Pass forensic_mode=true to inspect raw legacy connectivity."
+                ),
             }
 
         cname = seed["name"]
         seed_deg = int(seed["degree"])
         out: dict[str, Any] = {
             "found": True,
+            "retrieval_mode": "forensic_raw_legacy"
+            if forensic_mode
+            else "scientific_default",
             "provenance_legend": {
                 "explicit_extraction": "Directly extracted from a paper's structure (DEFINES/PROPOSES/FORMALISES/PROVIDES_CODE).",
                 "inferred_lexical_link": "Substring co-occurrence heuristic (REFERS_TO/IMPLEMENTS/MENTIONS); discovery aid only, NOT scientific entailment or citation.",
@@ -624,23 +810,35 @@ class GraphStore:
                 """
                 MATCH (c:Concept {name: $name})-[r:REFERS_TO]-(other:Concept)
                 WHERE other.name IS NOT NULL
-                  AND size(trim(other.name)) >= 3
+                  AND ($forensic OR (size(trim(other.name)) >= 3 AND COUNT { (other)--() } <= $hub_cap))
                   AND other.name <> $name
-                  AND COUNT { (other)--() } <= $hub_cap
                 RETURN DISTINCT other.name AS name,
                        coalesce(other.definition, '') AS definition,
                        CASE WHEN startNode(r) = c THEN 'outgoing_REFERS_TO' ELSE 'incoming_REFERS_TO' END AS direction,
                        'inferred_lexical_link' AS edge_provenance,
                        coalesce(r.algo_version, 'legacy_substring') AS lexical_algo_version,
-                       COUNT { (other)<-[:DEFINES]-(:Paper) } AS paper_count
+                       COUNT { (other)<-[:DEFINES]-(:Paper) } AS paper_count,
+                       COUNT { (other)--() } AS total_degree
                 ORDER BY (CASE WHEN lexical_algo_version = 'lexical_v2' THEN 1 ELSE 0 END) DESC, paper_count DESC
                 LIMIT $fetch
                 """,
-                {"name": cname, "hub_cap": hub_cap, "fetch": min(limit * 2, 60)},
+                {
+                    "name": cname,
+                    "hub_cap": hub_cap,
+                    "fetch": min(limit * 3, 80),
+                    "forensic": forensic_mode,
+                },
             )
-            out["related_concepts"] = [
-                r for r in raw_rel if not is_lexical_noise(r.get("name", ""))[0]
-            ][:limit]
+            if forensic_mode:
+                out["related_concepts"] = raw_rel[:limit]
+            else:
+                out["related_concepts"] = [
+                    r
+                    for r in raw_rel
+                    if not is_lexical_noise(
+                        r.get("name", ""), degree=int(r.get("total_degree") or 0)
+                    )[0]
+                ][:limit]
 
         if "IMPLEMENTS" in allowed_rels:
             out["implementing_algorithms"] = self._run_read(
@@ -713,20 +911,20 @@ class GraphStore:
 
         # Depth 2: bounded expansion via co-defined concepts in defining papers (much cleaner than 2-hop substring REFERS_TO!)
         if depth >= 2 and paper_hashes:
-            out["hop2_concepts"] = self._run_read(
+            raw_hop2 = self._run_read(
                 """
                 MATCH (p:Paper)-[:DEFINES]->(c2:Concept)
                 WHERE p.paper_hash IN $hashes
                   AND c2.name IS NOT NULL
-                  AND size(trim(c2.name)) >= 3
+                  AND ($forensic OR (size(trim(c2.name)) >= 3 AND COUNT { (c2)--() } <= $hub_cap))
                   AND c2.name <> $name
-                  AND COUNT { (c2)--() } <= $hub_cap
-                WITH c2, count(DISTINCT p) AS shared_papers
+                WITH c2, count(DISTINCT p) AS shared_papers, COUNT { (c2)--() } AS total_degree
                 ORDER BY shared_papers DESC
-                LIMIT $limit
+                LIMIT $fetch
                 RETURN c2.name AS name,
                        coalesce(c2.definition, '') AS definition,
                        shared_papers,
+                       total_degree,
                        'co_defined_in_papers' AS relationship,
                        'explicit_extraction' AS edge_provenance
                 """,
@@ -734,16 +932,39 @@ class GraphStore:
                     "hashes": paper_hashes,
                     "name": cname,
                     "hub_cap": hub_cap,
-                    "limit": min(limit, 15),
+                    "fetch": min(limit * 2, 30),
+                    "forensic": forensic_mode,
                 },
+            )
+            out["hop2_concepts"] = (
+                raw_hop2[: min(limit, 15)]
+                if forensic_mode
+                else [
+                    r
+                    for r in raw_hop2
+                    if not is_lexical_noise(
+                        r.get("name", ""), degree=int(r.get("total_degree") or 0)
+                    )[0]
+                ][: min(limit, 15)]
             )
 
         return out
 
-    def _resolve_concept(self, concept: str) -> dict[str, Any] | None:
+    def _resolve_concept(
+        self,
+        concept: str,
+        *,
+        forensic_mode: bool = False,
+        max_hub_degree: int | None = None,
+    ) -> dict[str, Any] | None:
         raw = (concept or "").strip()
         if not raw:
             return None
+        hub_cap = (
+            max_hub_degree if max_hub_degree is not None else self.config.max_hub_degree
+        )
+        suppressed_exact: dict[str, Any] | None = None
+
         # Exact match via index first
         rows = self._run_read(
             """
@@ -754,12 +975,23 @@ class GraphStore:
             {"name": raw},
         )
         if rows:
-            return rows[0]
+            row = rows[0]
+            deg = int(row.get("degree") or 0)
+            noisy, reason = is_lexical_noise(row["name"], degree=deg)
+            if forensic_mode or (not noisy and deg <= max(hub_cap, 1000)):
+                return row
+            suppressed_exact = {
+                "suppressed_hub": True,
+                "name": row["name"],
+                "degree": deg,
+                "reason": reason or f"high_degree_hub:{deg}",
+            }
+
         if self._has_ft("pgis_concept_ft"):
             lq = sanitize_lucene_query(raw)
             rows = self._run_read(
                 """
-                CALL db.index.fulltext.queryNodes('pgis_concept_ft', $q, {limit: 10})
+                CALL db.index.fulltext.queryNodes('pgis_concept_ft', $q, {limit: 20})
                 YIELD node AS c, score
                 WHERE c.name IS NOT NULL AND size(trim(c.name)) >= 2
                 RETURN c.name AS name,
@@ -767,18 +999,38 @@ class GraphStore:
                        COUNT { (c)--() } AS degree,
                        score
                 ORDER BY (CASE WHEN toLower(c.name) = toLower($raw) THEN 1 ELSE 0 END) DESC, score DESC
-                LIMIT 1
+                LIMIT 20
                 """,
                 {"q": lq, "raw": raw},
             )
-            if rows:
-                return rows[0]
-        return None
+            for row in rows:
+                deg = int(row.get("degree") or 0)
+                noisy, reason = is_lexical_noise(row["name"], degree=deg)
+                if forensic_mode:
+                    return row
+                if noisy:
+                    if row["name"].strip().lower() == raw.lower() and suppressed_exact is None:
+                        suppressed_exact = {
+                            "suppressed_hub": True,
+                            "name": row["name"],
+                            "degree": deg,
+                            "reason": reason,
+                        }
+                    continue
+                if deg > max(hub_cap, 1000) and row["name"].strip().lower() != raw.lower():
+                    continue
+                return row
+        return suppressed_exact
 
     # ── Scientific Evidence (Theorems, Algorithms, Code, Concepts) ───────────
 
     def find_evidence_entities(
-        self, question: str, *, limit: int = 10, include_code: bool = True
+        self,
+        question: str,
+        *,
+        limit: int = 10,
+        include_code: bool = True,
+        forensic_mode: bool = False,
     ) -> dict[str, list[dict[str, Any]]]:
         limit = max(1, min(self.config.max_results, limit))
         lq = sanitize_lucene_query(question)
@@ -788,13 +1040,13 @@ class GraphStore:
         code_snippets: list[dict[str, Any]] = []
 
         if self._has_ft("pgis_theorem_ft"):
-            theorems = self._run_read(
+            raw_theorems = self._run_read(
                 """
                 CALL db.index.fulltext.queryNodes('pgis_theorem_ft', $q, {limit: $fetch})
                 YIELD node AS t, score
                 WHERE t.name IS NOT NULL AND trim(t.name) <> ''
                   AND coalesce(t.statement, '') <> ''
-                WITH t, score LIMIT $limit
+                WITH t, score LIMIT $fetch
                 OPTIONAL MATCH (p:Paper)-[:PROPOSES]->(t)
                 RETURN t.name AS name,
                        t.statement AS statement,
@@ -804,17 +1056,26 @@ class GraphStore:
                        p.processed_at AS processed_at,
                        'extracted_theorem' AS evidence_kind
                 """,
-                {"q": lq, "fetch": min(limit * 3, 40), "limit": limit},
+                {"q": lq, "fetch": min(limit * 4, 60)},
             )
+            theorems = [
+                t
+                for t in raw_theorems
+                if _passes_evidence_specificity(
+                    question,
+                    f"{t.get('name', '')} {t.get('statement', '')}",
+                    forensic_mode=forensic_mode,
+                )
+            ][:limit]
 
         if self._has_ft("pgis_algorithm_ft"):
-            algorithms = self._run_read(
+            raw_algorithms = self._run_read(
                 """
                 CALL db.index.fulltext.queryNodes('pgis_algorithm_ft', $q, {limit: $fetch})
                 YIELD node AS a, score
                 WHERE a.name IS NOT NULL AND trim(a.name) <> ''
                   AND (coalesce(a.pseudocode, '') <> '' OR coalesce(a.invariant, '') <> '')
-                WITH a, score LIMIT $limit
+                WITH a, score LIMIT $fetch
                 OPTIONAL MATCH (p:Paper)-[:FORMALISES]->(a)
                 RETURN a.name AS name,
                        coalesce(a.invariant, '') AS invariant,
@@ -825,19 +1086,29 @@ class GraphStore:
                        p.processed_at AS processed_at,
                        'extracted_algorithm' AS evidence_kind
                 """,
-                {"q": lq, "fetch": min(limit * 3, 40), "limit": limit},
+                {"q": lq, "fetch": min(limit * 4, 60)},
             )
+            algorithms = [
+                a
+                for a in raw_algorithms
+                if _passes_evidence_specificity(
+                    question,
+                    f"{a.get('name', '')} {a.get('invariant', '')} {a.get('pseudocode', '')}",
+                    forensic_mode=forensic_mode,
+                )
+            ][:limit]
 
         if self._has_ft("pgis_concept_ft"):
-            concepts = self._run_read(
+            raw_concepts = self._run_read(
                 """
                 CALL db.index.fulltext.queryNodes('pgis_concept_ft', $q, {limit: $fetch})
                 YIELD node AS c, score
                 WHERE c.name IS NOT NULL AND size(trim(c.name)) >= 3
                   AND coalesce(c.definition, '') <> ''
-                WITH c, score LIMIT $limit
+                WITH c, score, COUNT { (c)--() } AS total_degree
+                LIMIT $fetch
                 OPTIONAL MATCH (p:Paper)-[:DEFINES]->(c)
-                WITH c, score, collect(DISTINCT {
+                WITH c, score, total_degree, collect(DISTINCT {
                     paper_hash: p.paper_hash,
                     paper_name: p.name,
                     processed_at: p.processed_at
@@ -845,11 +1116,21 @@ class GraphStore:
                 RETURN c.name AS name,
                        c.definition AS definition,
                        round(score, 3) AS score,
+                       total_degree,
                        papers,
                        'extracted_concept' AS evidence_kind
                 """,
-                {"q": lq, "fetch": min(limit * 3, 40), "limit": limit},
+                {"q": lq, "fetch": min(limit * 4, 60)},
             )
+            for c in raw_concepts:
+                noisy, _ = is_lexical_noise(
+                    c.get("name", ""), degree=int(c.get("total_degree") or 0)
+                )
+                if not forensic_mode and noisy:
+                    continue
+                concepts.append(c)
+                if len(concepts) >= limit:
+                    break
 
         if include_code and self._has_ft("pgis_code_ft"):
             code_snippets = self._run_read(
@@ -887,13 +1168,31 @@ class GraphStore:
         *,
         max_depth: int = 3,
         limit: int = 10,
+        forensic_mode: bool = False,
     ) -> dict[str, Any]:
         max_depth = max(1, min(self.config.max_traversal_depth, int(max_depth)))
         limit = max(1, min(25, int(limit)))
         hub_cap = self.config.max_hub_degree
 
-        src_node = self._resolve_concept(source)
-        tgt_node = self._resolve_concept(target)
+        src_node = self._resolve_concept(source, forensic_mode=forensic_mode)
+        tgt_node = self._resolve_concept(target, forensic_mode=forensic_mode)
+
+        if (src_node and src_node.get("suppressed_hub")) or (
+            tgt_node and tgt_node.get("suppressed_hub")
+        ):
+            sup = src_node if (src_node and src_node.get("suppressed_hub")) else tgt_node
+            return {
+                "found": False,
+                "suppressed_hub": True,
+                "retrieval_mode": "scientific_default",
+                "source": source,
+                "target": target,
+                "connections": [],
+                "note": (
+                    f"Endpoint '{sup['name']}' is a suppressed lexical hub (reason={sup.get('reason')}, "
+                    f"degree={sup.get('degree')}). Pass forensic_mode=true to inspect raw legacy paths."
+                ),
+            }
 
         # Also support paper hash / paper name endpoints
         if src_node is None or tgt_node is None:
@@ -1010,6 +1309,8 @@ class GraphStore:
                 },
             )
             for m in bridges:
+                if not forensic_mode and is_lexical_noise(m.get("mid_name", ""))[0]:
+                    continue
                 connections.append(
                     {
                         "kind": "intermediate_concept_bridge",
@@ -1028,6 +1329,9 @@ class GraphStore:
 
         return {
             "found": bool(connections),
+            "retrieval_mode": "forensic_raw_legacy"
+            if forensic_mode
+            else "scientific_default",
             "provenance_legend": {
                 "explicit_extraction": "Directly extracted from paper structure (e.g., co-defined in the same paper).",
                 "inferred_lexical_link": "Substring match heuristic (REFERS_TO/IMPLEMENTS); discovery aid only, NOT entailment or causal link.",

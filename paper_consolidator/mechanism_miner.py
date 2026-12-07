@@ -13,8 +13,12 @@ import logging
 from typing import Any
 
 from paper_consolidator.config import ConsolidatorConfig
-from paper_consolidator.mechanisms import compute_fundamentality_score
-from paper_consolidator.normalization import informative_tokens, is_lexical_noise
+from paper_consolidator.mechanisms import compute_fundamentality_with_breakdown
+from paper_consolidator.normalization import (
+    MATH_SYMBOL_NAMES,
+    informative_tokens,
+    is_lexical_noise,
+)
 from paper_consolidator.store import ConsolidationStore, stable_id
 
 logger = logging.getLogger("paper_consolidator.mechanism_miner")
@@ -237,12 +241,14 @@ class MechanismMiner:
                 noisy, _ = is_lexical_noise(name)
                 if noisy:
                     continue
+                # Never mine Greek math-symbol collision artifacts (e.g., '(beta)', '(alpha)')
+                if any(f"({g})" in name.lower() for g in MATH_SYMBOL_NAMES):
+                    continue
                 toks = set(informative_tokens(name + " " + cc["definition"]))
                 prims = infer_primitives_for_text(name + " " + cc["definition"])
                 if not prims and not (toks & _MECHANISM_CUES):
                     continue
 
-                # Skip if already linked to an existing curated or mined mechanism
                 existing = self.store.get_mechanism(name)
                 if existing and existing["verification_status"] in (
                     "symbolically_verified",
@@ -251,10 +257,12 @@ class MechanismMiner:
                     continue
 
                 mid = stable_id("mech_mined", cc["normalized_key"])
-                f_score = compute_fundamentality_score(
-                    applicable_domains=cc["disciplines"] or ["general"],
+                f_score, breakdown = compute_fundamentality_with_breakdown(
+                    verified_domains=[],
+                    candidate_domains=cc["disciplines"] or ["general"],
                     computational_operations=prims,
-                    supporting_count=cc["supporting_papers_count"],
+                    confirmed_supporting=0,
+                    provisional_supporting=cc["supporting_papers_count"],
                     verification_status="candidate_available",
                     ambiguity_score=cc["ambiguity_score"],
                     config=self.config,
@@ -277,8 +285,17 @@ class MechanismMiner:
                             "Mined from paper-local definitions without independent symbolic proof."
                         ],
                         "verification_status": "candidate_available",
+                        "origin_type": "auto_mined_candidate",
+                        "lifecycle_state": "provisional",
                         "fundamentality_score": f_score,
+                        "fundamentality_breakdown": breakdown,
                     }
+                )
+                self.store.add_dependency(
+                    "CanonicalConcept",
+                    cc["canonical_id"],
+                    "FormalMechanism",
+                    mid,
                 )
                 for pid in prims:
                     self.store.upsert_relationship(

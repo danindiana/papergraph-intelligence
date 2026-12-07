@@ -86,6 +86,11 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     "minimum": 1,
                     "maximum": 50,
                 },
+                "forensic_mode": {
+                    "type": "boolean",
+                    "description": "Diagnostic raw-graph mode bypassing legacy lexical hub suppression (default false).",
+                    "default": False,
+                },
             },
             "required": ["query"],
         },
@@ -133,6 +138,11 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     "minimum": 20,
                     "maximum": 5000,
                 },
+                "forensic_mode": {
+                    "type": "boolean",
+                    "description": "Diagnostic raw-graph mode inspecting legacy hubs and unfiltered edges (default false).",
+                    "default": False,
+                },
             },
             "required": ["concept"],
         },
@@ -163,6 +173,11 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     "type": "boolean",
                     "description": "Include extracted C++ implementation snippets (default true).",
                     "default": True,
+                },
+                "forensic_mode": {
+                    "type": "boolean",
+                    "description": "Diagnostic raw-graph mode disabling default hub/specificity filters (default false).",
+                    "default": False,
                 },
             },
             "required": ["question"],
@@ -200,6 +215,11 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     "default": 10,
                     "minimum": 1,
                     "maximum": 25,
+                },
+                "forensic_mode": {
+                    "type": "boolean",
+                    "description": "Diagnostic raw-graph mode inspecting paths through legacy hubs (default false).",
+                    "default": False,
                 },
             },
             "required": ["source", "target"],
@@ -466,6 +486,65 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "required": ["identifier"],
         },
     },
+    {
+        "name": "report_anomaly",
+        "description": (
+            "Submit a validated, deduplicated, rate-limited anomaly lead (e.g. acronym collision, "
+            "false canonical merge, lexical hub pollution, mechanism false positive, or provenance mismatch) "
+            "to the consolidator's integrity audit queue. External agents remain strictly read-only with "
+            "respect to scientific knowledge: reports are treated as untrusted audit leads and never "
+            "modify canonical concepts, mechanisms, or graph edges directly."
+        ),
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query_text": {
+                    "type": "string",
+                    "description": "The query or term that exhibited the anomaly.",
+                },
+                "tool_used": {
+                    "type": "string",
+                    "description": "PGIS tool where the anomaly was observed (e.g. resolve_concept, expand_concept, search_mechanisms).",
+                },
+                "anomaly_type": {
+                    "type": "string",
+                    "enum": [
+                        "acronym_collision",
+                        "false_canonical_merge",
+                        "polysemy_conflation",
+                        "lexical_hub_pollution",
+                        "mechanism_false_positive",
+                        "stale_or_invalid_score",
+                        "missing_conflict_or_tension",
+                        "provenance_mismatch",
+                        "other",
+                    ],
+                    "description": "Category of the observed scientific integrity anomaly.",
+                },
+                "explanation": {
+                    "type": "string",
+                    "description": "Concise factual description of the observed defect (min 10 chars).",
+                },
+                "entity_ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional affected canonical_id, mechanism_id, paper_hash, or concept names.",
+                },
+                "supporting_evidence": {
+                    "type": "string",
+                    "description": "Optional excerpt, source passage, or evidence supporting the anomaly lead.",
+                    "default": "",
+                },
+            },
+            "required": ["query_text", "tool_used", "anomaly_type", "explanation"],
+        },
+    },
 ]
 
 
@@ -510,6 +589,7 @@ class MCPHandler:
                 res, cache_hit = self.retrieval.search_concepts(
                     query=str(args["query"]),
                     limit=int(args.get("limit", 15)),
+                    forensic_mode=bool(args.get("forensic_mode", False)),
                 )
                 rc = res.get("count", 0)
             elif tool_name == "expand_concept":
@@ -519,6 +599,7 @@ class MCPHandler:
                     limit=int(args.get("limit", 20)),
                     relationship_types=args.get("relationship_types"),
                     max_hub_degree=args.get("max_hub_degree"),
+                    forensic_mode=bool(args.get("forensic_mode", False)),
                 )
                 rc = len(res.get("defining_papers", [])) + len(
                     res.get("related_concepts", [])
@@ -528,6 +609,7 @@ class MCPHandler:
                     question=str(args["question"]),
                     limit=int(args.get("limit", 10)),
                     include_code=bool(args.get("include_code", True)),
+                    forensic_mode=bool(args.get("forensic_mode", False)),
                 )
                 rc = (
                     len(res.get("theorems", []))
@@ -540,6 +622,7 @@ class MCPHandler:
                     target=str(args["target"]),
                     max_depth=int(args.get("max_depth", 3)),
                     limit=int(args.get("limit", 10)),
+                    forensic_mode=bool(args.get("forensic_mode", False)),
                 )
                 rc = len(res.get("connections", []))
             elif tool_name == "find_counterevidence":
@@ -606,6 +689,18 @@ class MCPHandler:
                     entity_type=str(args.get("entity_type", "auto")),
                 )
                 rc = 1 if res.get("found") else 0
+            elif tool_name == "report_anomaly":
+                res = self.retrieval.report_anomaly(
+                    query_text=str(args["query_text"]),
+                    tool_used=str(args["tool_used"]),
+                    anomaly_type=str(args["anomaly_type"]),
+                    explanation=str(args["explanation"]),
+                    entity_ids=args.get("entity_ids") or [],
+                    supporting_evidence=str(args.get("supporting_evidence", "")),
+                    reporter_id=f"mcp:{client_ip}",
+                )
+                cache_hit = False
+                rc = 1 if res.get("accepted") else 0
             else:
                 raise KeyError(f"Unknown tool: {tool_name}")
 

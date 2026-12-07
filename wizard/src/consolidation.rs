@@ -51,6 +51,12 @@ pub struct ConsolidationState {
     pub provenance_verified: u64,
     pub provenance_unresolved: u64,
     pub provenance_coverage_pct: f64,
+    pub negative_constraints: u64,
+    pub clusters_repaired: u64,
+    pub pending_audits: u64,
+    pub anomalies_total: u64,
+    pub claims_total: u64,
+    pub conflict_candidates: u64,
     pub recent_activity: Vec<String>,
     pub unresolved_lines: Vec<String>,
     pub equivalence_lines: Vec<String>,
@@ -90,6 +96,12 @@ impl Default for ConsolidationState {
             provenance_verified: 0,
             provenance_unresolved: 0,
             provenance_coverage_pct: 0.0,
+            negative_constraints: 0,
+            clusters_repaired: 0,
+            pending_audits: 0,
+            anomalies_total: 0,
+            claims_total: 0,
+            conflict_candidates: 0,
             recent_activity: Vec::new(),
             unresolved_lines: Vec::new(),
             equivalence_lines: Vec::new(),
@@ -191,6 +203,16 @@ pub fn probe_consolidation(cons: &mut ConsolidationState) {
                 cons.provenance_verified = pr["source_verified_or_available"].as_u64().unwrap_or(0);
                 cons.provenance_unresolved = pr["unresolved_provenance"].as_u64().unwrap_or(0);
                 cons.provenance_coverage_pct = pr["coverage_pct"].as_f64().unwrap_or(0.0);
+
+                let integ = &c["integrity"];
+                cons.negative_constraints = integ["negative_identity_constraints"].as_u64().unwrap_or(0);
+                cons.clusters_repaired = integ["clusters_repaired"].as_u64().unwrap_or(0);
+                cons.pending_audits = integ["pending_audits"].as_u64().unwrap_or(0);
+                cons.anomalies_total = integ["anomalies_total"].as_u64().unwrap_or(0);
+
+                let cc_clm = &c["claims_and_conflicts"];
+                cons.claims_total = cc_clm["total_claims"].as_u64().unwrap_or(0);
+                cons.conflict_candidates = cc_clm["conflict_candidates"].as_u64().unwrap_or(0);
 
                 cons.recent_activity = c["recent_activity"]
                     .as_array()
@@ -584,7 +606,19 @@ pub fn draw_consolidation(f: &mut Frame, app: &App, area: Rect) {
             Span::styled(format!("{:.1}% verified/avail", cons.provenance_coverage_pct), Style::default().fg(NEON_CYAN)),
             Span::raw(format!(" ({} ok · {} unresolved)", cons.provenance_verified, cons.provenance_unresolved)),
         ]),
-        Line::from(""),
+        Line::from(vec![
+            Span::styled("  Integrity & Audits: ", Style::default().fg(NEON_YELLOW)),
+            Span::styled(format!("{} repaired", cons.clusters_repaired), Style::default().fg(NEON_GREEN)),
+            Span::raw(format!(
+                " · {} neg-links · {} pending · {} anom",
+                cons.negative_constraints, cons.pending_audits, cons.anomalies_total
+            )),
+        ]),
+        Line::from(vec![
+            Span::styled("  Claims / Conflicts: ", Style::default().fg(NEON_YELLOW)),
+            Span::styled(format!("{} claims", cons.claims_total), Style::default().fg(NEON_CYAN)),
+            Span::raw(format!(" · {} G4 conflict/limit candidates", cons.conflict_candidates)),
+        ]),
         Line::from(Span::styled(
             "  Views: [a] Activity  [u] Unresolved Concepts  [e] Equivalences  [/] Mechanism Query",
             Style::default().fg(DIM_GREY),

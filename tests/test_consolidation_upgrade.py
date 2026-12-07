@@ -366,8 +366,8 @@ def test_provenance_hash_verification_and_end_to_end_consolidator_plus_pgis(
     )
     assert rec["verification_status"] == "source_verified"
 
-    # Verify PGIS MCPHandler exposes all 14 read-only tools and answers mechanism/provenance queries cleanly
-    assert len(TOOL_DEFINITIONS) == 14
+    # Verify PGIS MCPHandler exposes 14 read-only tools + 1 controlled anomaly intake tool
+    assert len(TOOL_DEFINITIONS) == 15
     pcfg = PGISConfig(
         db_path=papers_db,
         consolidation_db_path=cons_db,
@@ -504,3 +504,420 @@ def test_batched_transactions_fts5_pdf_inventory_yaml_and_mechanism_miner(
     assert eidx.search_similar("softmax") == []
     assert abs(_cosine([1.0, 0.0], [1.0, 0.0]) - 1.0) < 1e-6
     assert abs(_cosine([1.0, 0.0], [0.0, 1.0]) - 0.0) < 1e-6
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Integrity & Continuous Revision Upgrade Regression Tests (Section 16)
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+def test_acronym_collision_prevention_and_negative_constraints_persist(tmp_path: Path):
+    db_path = tmp_path / "integrity.db"
+    store = ConsolidationStore(db_path)
+    resolver = EntityResolver(store)
+    resolver.seed_disambiguation_ontology()
+
+    # 1. Known acronym collision regressions MUST stay separated
+    rl_ml = resolver.resolve_and_assign(
+        source_name="Reinforcement Learning (RL)",
+        definition="Agent learns a policy to maximize cumulative reward in an MDP.",
+        paper_hash="p_rl_1",
+    )
+    rl_resp = resolver.resolve_and_assign(
+        source_name="Responsiveness Level (RL)",
+        definition="System responsiveness level metric for SLA latency monitoring.",
+        paper_hash="p_rl_2",
+    )
+    assert rl_ml.canonical_id != rl_resp.canonical_id
+
+    rm_ml = resolver.resolve_and_assign(
+        source_name="Reward Model (RM)",
+        definition="Learned preference scoring model used in RLHF alignment.",
+        paper_hash="p_rm_1",
+    )
+    rm_risk = resolver.resolve_and_assign(
+        source_name="Risk Management Action (RM)",
+        definition="Enterprise risk management action mitigating operational exposure.",
+        paper_hash="p_rm_2",
+    )
+    assert rm_ml.canonical_id != rm_risk.canonical_id
+
+    inr_ml = resolver.resolve_and_assign(
+        source_name="Implicit Neural Representation (INR)",
+        definition="Coordinate-based MLP representing continuous 3D signals or images.",
+        paper_hash="p_inr_1",
+    )
+    inr_sig = resolver.resolve_and_assign(
+        source_name="Incremental Noise Ratio (INR)",
+        definition="Ratio measuring incremental noise accumulation in signal channels.",
+        paper_hash="p_inr_2",
+    )
+    assert inr_ml.canonical_id != inr_sig.canonical_id
+
+    # 2. Greek math symbols in parentheses MUST NOT be treated as acronyms
+    base_b, acro_b = extract_base_and_acronym("Efficiency Parameter (beta)")
+    assert base_b == "Efficiency Parameter"
+    assert acro_b is None
+    base_p, acro_p = extract_base_and_acronym("Phase Shift (Phi)")
+    assert base_p == "Phase Shift"
+    assert acro_p is None
+
+    # 3. Legitimate consolidation cases MUST still merge cleanly!
+    bnn_a = resolver.resolve_and_assign(
+        source_name="Binarized Neural Network",
+        definition="1-bit neural network with binary weights.",
+        paper_hash="p_bnn_a",
+    )
+    bnn_b = resolver.resolve_and_assign(
+        source_name="Binarized Neural Network (BNN)",
+        definition="Quantized neural network with binary weights {-1, +1}.",
+        paper_hash="p_bnn_b",
+    )
+    assert bnn_a.canonical_id == bnn_b.canonical_id
+
+    snn_a = resolver.resolve_and_assign(
+        source_name="Spike Neural Network",
+        definition="Event-driven neuromorphic neural network communicating via discrete spikes.",
+        paper_hash="p_snn_a",
+    )
+    snn_b = resolver.resolve_and_assign(
+        source_name="Spiking Neural Network (SNN)",
+        definition="Biologically inspired spiking neural network using leaky integrate-and-fire neurons.",
+        paper_hash="p_snn_b",
+    )
+    assert snn_a.canonical_id == snn_b.canonical_id
+
+    # 4. Bare ambiguous acronyms without context stay unresolved rather than forcing merge
+    bare_rm = resolver.resolve_and_assign(
+        source_name="RM",
+        definition="A parameter or module denoted RM.",
+        paper_hash="p_bare_rm",
+    )
+    assert bare_rm.status == "ambiguous_multiple_senses"
+
+    # 5. Negative constraints survive restart (fresh ConsolidationStore instance)
+    store2 = ConsolidationStore(db_path)
+    neg = store2.has_negative_constraint("reward model", "risk management action")
+    assert neg is not None
+    assert neg["active"] == 1
+
+
+def test_reversible_canonical_splitting_and_dependency_invalidation(tmp_path: Path):
+    from paper_consolidator.repair import CanonicalRepairEngine
+
+    store = ConsolidationStore(tmp_path / "repair.db")
+    # Simulate a legacy contaminated canonical cluster mixing RL senses
+    contaminated_cid = store.upsert_canonical_concept(
+        {
+            "canonical_id": "cc_legacy_rl_contaminated",
+            "preferred_name": "Responsiveness Level (RL)",
+            "normalized_key": "responsiveness level",
+            "aliases": [
+                "Responsiveness Level (RL)",
+                "Reinforcement Learning (RL)",
+            ],
+            "acronym_expansions": ["RL"],
+            "disciplines": ["machine_learning", "systems_and_storage"],
+            "definition": "Contaminated mixed RL cluster.",
+            "supporting_papers": ["p1", "p2", "p3"],
+            "source_entities": [
+                "Responsiveness Level (RL)",
+                "Reinforcement Learning (RL)",
+            ],
+        }
+    )
+    store.upsert_concept_assignment(
+        {
+            "source_concept_name": "Responsiveness Level (RL)",
+            "normalized_source_name": "responsiveness level",
+            "evidence_papers": ["p1", "p3"],
+            "canonical_id": contaminated_cid,
+            "relation_type": "INSTANCE_OF",
+            "confidence": 0.9,
+            "match_method": "legacy_exact",
+            "verification_status": "verified",
+        }
+    )
+    store.upsert_concept_assignment(
+        {
+            "source_concept_name": "Reinforcement Learning (RL)",
+            "normalized_source_name": "reinforcement learning",
+            "evidence_papers": ["p2"],
+            "canonical_id": contaminated_cid,
+            "relation_type": "INSTANCE_OF",
+            "confidence": 0.85,
+            "match_method": "legacy_acronym_bug",
+            "verification_status": "candidate_available",
+        }
+    )
+    # Attach a dependent FormalMechanism to the contaminated cluster
+    mid = store.upsert_mechanism(
+        {
+            "mechanism_id": "mech_mined_rl_test",
+            "name": "Responsiveness Level",
+            "canonical_concept_id": contaminated_cid,
+            "applicable_domains": ["machine_learning", "systems_and_storage"],
+            "source_entities": ["Responsiveness Level (RL)", "RL"],
+            "origin_type": "auto_mined_candidate",
+            "fundamentality_score": 0.65,
+        }
+    )
+    store.add_dependency(
+        "CanonicalConcept",
+        contaminated_cid,
+        "FormalMechanism",
+        mid,
+    )
+
+    repair = CanonicalRepairEngine(store)
+    detected = repair.detect_contaminated_clusters(limit=20)
+    assert any(d["canonical_id"] == contaminated_cid for d in detected)
+
+    res = repair.split_and_repair_cluster(contaminated_cid)
+    assert res["repaired"] is True
+    assert len(res["split_canonicals_created"]) >= 1
+    assert res["dependents_invalidated"] >= 1
+
+    # Verify historical split assignments were preserved (reversible_active=0), NOT deleted
+    conn = store._connect()
+    try:
+        superseded_cnt = conn.execute(
+            "SELECT COUNT(*) FROM concept_assignments WHERE canonical_id = ? AND reversible_active = 0",
+            (contaminated_cid,),
+        ).fetchone()[0]
+        rev_cnt = conn.execute(
+            "SELECT COUNT(*) FROM revision_history WHERE target_id = ?",
+            (contaminated_cid,),
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    assert superseded_cnt >= 1
+    assert rev_cnt >= 1
+
+    # Verify negative constraint was automatically recorded between the split senses
+    assert (
+        store.has_negative_constraint("reinforcement learning", "responsiveness level")
+        is not None
+    )
+
+    # Verify dependent mechanism was invalidated and immediately revalidated cleanly
+    mech_after = store.get_mechanism(mid)
+    assert mech_after["lifecycle_state"] in ("current", "rejected")
+    if mech_after["lifecycle_state"] == "current":
+        assert "components" in mech_after["fundamentality_breakdown"]
+
+
+def test_mechanism_retrieval_specificity_and_fundamentality_breakdown(tmp_path: Path):
+    from paper_consolidator.mechanisms import compute_fundamentality_with_breakdown
+
+    store = ConsolidationStore(tmp_path / "mechs.db")
+    resolver = EntityResolver(store)
+    resolver.seed_disambiguation_ontology()
+    engine = MechanismEngine(store)
+    engine.seed_representative_mechanisms()
+
+    # Querying 'activation function' MUST NOT return DDPM (false positive regression!)
+    hits_act = store.search_mechanisms("activation function", limit=5)
+    assert all("diffusion" not in h["name"].lower() for h in hits_act)
+
+    # Querying 'Softmax' returns Softmax with breakdown & verified/seeded origin
+    hits_sm = store.search_mechanisms("Softmax", limit=5)
+    assert len(hits_sm) >= 1
+    assert hits_sm[0]["mechanism_id"] == "mech_exp_family_softmax"
+    assert hits_sm[0]["origin_type"] in ("manually_seeded", "symbolically_verified")
+    assert "components" in hits_sm[0]["fundamentality_breakdown"]
+
+    # Provisional auto-mined scores are strictly discounted relative to verified mechanisms
+    ver_score, ver_bd = compute_fundamentality_with_breakdown(
+        verified_domains=["machine_learning", "statistical_physics", "information_theory"],
+        candidate_domains=[],
+        computational_operations=["exp", "sum", "div"],
+        confirmed_supporting=10,
+        provisional_supporting=0,
+        verification_status="symbolically_verified",
+    )
+    prov_score, prov_bd = compute_fundamentality_with_breakdown(
+        verified_domains=[],
+        candidate_domains=["machine_learning", "statistical_physics", "information_theory"],
+        computational_operations=["exp", "sum", "div"],
+        confirmed_supporting=0,
+        provisional_supporting=10,
+        verification_status="candidate_available",
+    )
+    assert ver_score > prov_score + 0.20
+    assert "notice" in prov_bd
+    assert "heuristic" in prov_bd["notice"].lower()
+
+
+def test_hub_suppression_and_evidence_specificity():
+    from pgis.graph_store import _passes_evidence_specificity
+
+    # Unrelated memristor proposition should be rejected for neural network activation query
+    assert (
+        _passes_evidence_specificity(
+            "neural network activation function ReLU",
+            "Proposition 3: Memristor crossbar voltage drift model",
+            forensic_mode=False,
+        )
+        is False
+    )
+    # Same item allowed in forensic_mode=True
+    assert (
+        _passes_evidence_specificity(
+            "neural network activation function ReLU",
+            "Proposition 3: Memristor crossbar voltage drift model",
+            forensic_mode=True,
+        )
+        is True
+    )
+    # Relevant activation theorem passes default mode
+    assert (
+        _passes_evidence_specificity(
+            "neural network activation function ReLU",
+            "Theorem 1: Piecewise linear expressivity of ReLU activation functions",
+            forensic_mode=False,
+        )
+        is True
+    )
+    # High-degree hub suppressed
+    noisy, _ = is_lexical_noise("Neural Network Operations", degree=2024)
+    assert noisy is True
+
+
+def test_structured_claims_and_scope_aware_conflict_candidates(tmp_path: Path):
+    from paper_consolidator.claims import (
+        ConflictCandidateGenerator,
+        extract_claims_from_paper,
+    )
+
+    store = ConsolidationStore(tmp_path / "claims.db")
+    resolver = EntityResolver(store)
+    resolver.seed_disambiguation_ontology()
+    MechanismEngine(store).seed_representative_mechanisms()
+
+    # Paper A: positive empirical finding on ImageNet under convex assumption + author-stated limitation
+    claims_a = extract_claims_from_paper(
+        paper_hash="paper_a_001",
+        paper_name="paper_a.pdf",
+        summary_md=(
+            "## Contributions\n"
+            "Binarized Neural Network outperforms full-precision baselines by 12.5% energy efficiency on ImageNet assuming convex loss landscapes.\n"
+            "## Limitations\n"
+            "Binarized Neural Network suffers from gradient mismatch and degrades when quantization noise is unbounded."
+        ),
+        concept_names=["Binarized Neural Network"],
+    )
+    # Paper B: negative empirical finding on CIFAR-10 (different dataset -> DIFFERENT_EXPERIMENTAL_REGIME!)
+    claims_b = extract_claims_from_paper(
+        paper_hash="paper_b_002",
+        paper_name="paper_b.pdf",
+        summary_md=(
+            "## Results\n"
+            "Binarized Neural Network degrades accuracy by 4.2% compared to ResNet-50 on CIFAR-10 under non-convex optimization."
+        ),
+        concept_names=["Binarized Neural Network"],
+    )
+    assert len(claims_a) >= 2
+    assert len(claims_b) >= 1
+    for c in claims_a + claims_b:
+        store.upsert_claim(c)
+
+    gen = ConflictCandidateGenerator(store)
+    res = gen.generate_candidates(max_edges=50)
+    assert res["edges_created"] >= 2
+    by_type = res["by_type"]
+    # Must record author-stated applicability limit AND distinguish regime/assumption mismatch rather than asserting DIRECTLY_CONTRADICTS
+    assert by_type.get("LIMITS_APPLICABILITY_OF", 0) >= 1
+    assert (
+        by_type.get("DIFFERENT_EXPERIMENTAL_REGIME", 0)
+        + by_type.get("INCOMPATIBLE_ASSUMPTIONS", 0)
+        >= 1
+    )
+    assert by_type.get("DIRECTLY_CONTRADICTS", 0) == 0
+
+
+def test_controlled_anomaly_intake_and_auditor_disposition(tmp_path: Path):
+    from paper_consolidator.auditor import KnowledgeIntegrityAuditor
+    from paper_consolidator.repair import CanonicalRepairEngine
+
+    cons_db = tmp_path / "anom.db"
+    papers_db = tmp_path / "empty_papers.db"
+    store = ConsolidationStore(cons_db)
+    # Seed a noisy auto-mined Greek-symbol mechanism to verify auditor fixes it cleanly
+    noisy_mid = store.upsert_mechanism(
+        {
+            "mechanism_id": "mech_mined_beta_noise",
+            "name": "Efficiency Parameter (beta)",
+            "applicable_domains": ["machine_learning"],
+            "origin_type": "auto_mined_candidate",
+            "fundamentality_score": 0.66,
+        }
+    )
+
+    pcfg = PGISConfig(
+        db_path=papers_db,
+        consolidation_db_path=cons_db,
+        api_token="test_token",
+        ensure_fulltext_indexes=False,
+    )
+    retrieval = RetrievalService(pcfg)
+    mcp = MCPHandler(retrieval, TelemetryStore())
+
+    # 1. Validation rejects invalid anomaly_type and short explanation
+    bad = mcp.dispatch_tool(
+        "report_anomaly",
+        {
+            "query_text": "beta",
+            "tool_used": "search_mechanisms",
+            "anomaly_type": "invalid_type",
+            "explanation": "Bad mechanism.",
+        },
+    )
+    assert bad["accepted"] is False
+
+    # 2. Valid anomaly report accepted as untrusted lead; mechanism NOT mutated yet!
+    ok1 = mcp.dispatch_tool(
+        "report_anomaly",
+        {
+            "query_text": "Efficiency Parameter",
+            "tool_used": "search_mechanisms",
+            "anomaly_type": "mechanism_false_positive",
+            "explanation": "Greek symbol parameter (beta) was auto-mined as a FormalMechanism.",
+            "entity_ids": [noisy_mid],
+        },
+    )
+    assert ok1["accepted"] is True
+    assert ok1["duplicate"] is False
+    assert ok1["disposition"] == "pending_investigation"
+    # Scientific knowledge MUST remain untouched before controlled audit
+    assert store.get_mechanism(noisy_mid)["lifecycle_state"] == "current"
+
+    # 3. Duplicate submission is deduplicated cleanly
+    dup = mcp.dispatch_tool(
+        "report_anomaly",
+        {
+            "query_text": "Efficiency Parameter",
+            "tool_used": "search_mechanisms",
+            "anomaly_type": "mechanism_false_positive",
+            "explanation": "Duplicate report for same entity.",
+            "entity_ids": [noisy_mid],
+        },
+    )
+    assert dup["accepted"] is True
+    assert dup["duplicate"] is True
+    assert dup["disposition"] == "duplicate"
+
+    # 4. Controlled auditor investigates lead, rejects noisy mechanism, and records disposition='corrected'
+    auditor = KnowledgeIntegrityAuditor(store, CanonicalRepairEngine(store))
+    audit_res = auditor.run_audit_cycle(budget=10)
+    assert audit_res["processed"]["processed"] >= 1
+    assert store.get_mechanism(noisy_mid)["lifecycle_state"] == "rejected"
+    reports = store.list_anomaly_reports(limit=10)
+    assert reports[0]["disposition"] == "corrected"
+
+    # 5. Expanded coverage accounting reports all new Section 14/15 fields cleanly
+    cov = store.get_coverage_stats()
+    assert "claims_and_conflicts" in cov
+    assert "integrity" in cov
+    assert "by_origin" in cov["mechanisms"]
+    assert cov["integrity"]["anomalies_by_disposition"].get("corrected", 0) >= 1

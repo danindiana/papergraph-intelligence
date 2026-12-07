@@ -14,7 +14,7 @@ from typing import Any
 from paper_consolidator.mechanisms import MechanismEngine
 from paper_consolidator.normalization import normalize_concept_key
 from paper_consolidator.resolver import EntityResolver
-from paper_consolidator.store import ConsolidationStore
+from paper_consolidator.store import CONFLICT_REL_TYPES, ConsolidationStore
 
 
 class ConsolidationReader:
@@ -101,11 +101,27 @@ class ConsolidationReader:
         except Exception:
             return []
 
-    def search_mechanisms(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
+    def search_mechanisms(
+        self,
+        query: str,
+        limit: int = 10,
+        *,
+        min_score: float = 0.85,
+        exclude_stale: bool = False,
+    ) -> list[dict[str, Any]]:
         if not self.available():
             return []
         try:
-            return self._store.search_mechanisms(query, limit=limit)
+            mechs = self._store.search_mechanisms(
+                query, limit=limit * 2 if exclude_stale else limit, min_score=min_score
+            )
+            if exclude_stale:
+                mechs = [
+                    m
+                    for m in mechs
+                    if m.get("lifecycle_state", "current") not in ("stale", "rejected", "superseded")
+                ][:limit]
+            return mechs
         except Exception:
             return []
 
@@ -308,17 +324,55 @@ class ConsolidationReader:
         except Exception:
             return {}
 
+    def search_claims(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
+        if not self.available():
+            return []
+        try:
+            return self._store.search_claims(query, limit=limit)
+        except Exception:
+            return []
+
+    def list_identity_constraints(
+        self, term: str = "", limit: int = 25
+    ) -> list[dict[str, Any]]:
+        if not self.available():
+            return []
+        try:
+            return self._store.list_identity_constraints(
+                term=term or None, active_only=True, limit=limit
+            )
+        except Exception:
+            return []
+
+    def list_anomaly_reports(
+        self, status: str | None = None, limit: int = 25
+    ) -> list[dict[str, Any]]:
+        if not self.available():
+            return []
+        try:
+            return self._store.list_anomaly_reports(disposition=status, limit=limit)
+        except Exception:
+            return []
+
     def get_counterevidence_relationships(
         self, topic: str, limit: int = 10
     ) -> list[dict[str, Any]]:
         if not self.available():
             return []
-        neg_types = ["CONFLICTS_WITH_CLAIM", "INCOMPATIBLE_WITH", "VIOLATES_INVARIANT"]
-        rels = self._store.get_relationships(rel_types=neg_types, limit=30)
+        neg_types = sorted(
+            CONFLICT_REL_TYPES
+            | {"INCOMPATIBLE_WITH", "VIOLATES_INVARIANT"}
+        )
+        rels = self._store.get_relationships(rel_types=neg_types, limit=80)
         tokens = [t for t in normalize_concept_key(topic).split() if len(t) >= 2]
         out = []
         for r in rels:
-            blob = f"{r['source_id']} {r['target_id']} {r['derivation']}".lower()
+            if r.get("lifecycle_state") in ("rejected", "superseded"):
+                continue
+            blob = (
+                f"{r['source_id']} {r['target_id']} {r.get('derivation', '')} "
+                f"{' '.join(r.get('conditions') or [])} {' '.join(r.get('failure_conditions') or [])}"
+            ).lower()
             if not tokens or any(t in blob for t in tokens):
                 out.append(r)
         return out[:limit]

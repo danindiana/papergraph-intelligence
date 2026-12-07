@@ -46,6 +46,15 @@ class ConsolidationControlRequest(BaseModel):
     llm_enabled: bool | None = None
 
 
+class AnomalyReportRequest(BaseModel):
+    query_text: str = Field(..., min_length=1, max_length=500)
+    tool_used: str = Field(..., min_length=1, max_length=64)
+    anomaly_type: str = Field(..., min_length=1, max_length=64)
+    explanation: str = Field(..., min_length=10, max_length=1500)
+    entity_ids: list[str] = Field(default_factory=list)
+    supporting_evidence: str = Field(default="", max_length=1500)
+
+
 def _extract_token(request: Request) -> str:
     auth = request.headers.get("authorization", "").strip()
     if auth.lower().startswith("bearer "):
@@ -351,6 +360,43 @@ def create_app(config: PGISConfig) -> FastAPI:
             return ctrl
 
         return await anyio.to_thread.run_sync(_apply)
+
+    @app.post("/api/anomalies")
+    async def api_submit_anomaly(
+        req: AnomalyReportRequest, request: Request
+    ) -> dict[str, Any]:
+        """Controlled, validated, deduplicated, rate-limited anomaly feedback intake.
+
+        Treats submissions strictly as untrusted audit leads; never directly mutates
+        canonical concepts, mechanisms, or graph relationships.
+        """
+        _verify_auth(request, config)
+        ip = _client_ip(request)
+        return await anyio.to_thread.run_sync(
+            lambda: retrieval.report_anomaly(
+                query_text=req.query_text,
+                tool_used=req.tool_used,
+                anomaly_type=req.anomaly_type,
+                explanation=req.explanation,
+                entity_ids=req.entity_ids,
+                supporting_evidence=req.supporting_evidence,
+                reporter_id=f"rest:{ip}",
+            )
+        )
+
+    @app.get("/api/anomalies")
+    async def api_list_anomalies(
+        request: Request, disposition: str | None = None, limit: int = 30
+    ) -> dict[str, Any]:
+        """Inspect recorded anomaly audit leads and their investigation dispositions."""
+        _verify_auth(request, config)
+        lim = max(1, min(100, int(limit)))
+        reports = await anyio.to_thread.run_sync(
+            lambda: retrieval.consolidation.list_anomaly_reports(
+                status=disposition, limit=lim
+            )
+        )
+        return {"count": len(reports), "anomalies": reports}
 
     @app.get("/api/hermes-config")
     async def api_hermes_config(request: Request) -> dict[str, Any]:

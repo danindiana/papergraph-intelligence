@@ -354,13 +354,15 @@ class RetrievalService:
     # ── Tool 2: search_concepts ──────────────────────────────────────────────
 
     def search_concepts(
-        self, query: str, *, limit: int = 15
+        self, query: str, *, limit: int = 15, forensic_mode: bool = False
     ) -> tuple[dict[str, Any], bool]:
         limit = max(1, min(self.config.max_results, int(limit)))
 
         def _compute() -> dict[str, Any]:
             snap = self.get_status_snapshot()
-            items = self.graph.search_concepts(query, limit=limit)
+            items = self.graph.search_concepts(
+                query, limit=limit, forensic_mode=forensic_mode
+            )
             resolved = self.consolidation.resolve_concept(query)
             # Annotate paper-local concepts with canonical mappings where available
             for it in items:
@@ -377,6 +379,9 @@ class RetrievalService:
                         }
             return {
                 "query": query,
+                "retrieval_mode": "forensic_raw_legacy"
+                if forensic_mode
+                else "scientific_default",
                 "count": len(items),
                 "ambiguous": bool(resolved.get("ambiguous")),
                 "candidate_senses": resolved.get("senses", [])[:6],
@@ -385,7 +390,11 @@ class RetrievalService:
                 "freshness": snap["freshness"],
             }
 
-        return self._cached("search_concepts", {"q": query, "l": limit}, _compute)
+        return self._cached(
+            "search_concepts",
+            {"q": query, "l": limit, "fm": forensic_mode},
+            _compute,
+        )
 
     # ── Tool 3: expand_concept ───────────────────────────────────────────────
 
@@ -397,6 +406,7 @@ class RetrievalService:
         limit: int = 20,
         relationship_types: list[str] | None = None,
         max_hub_degree: int | None = None,
+        forensic_mode: bool = False,
     ) -> tuple[dict[str, Any], bool]:
         depth = max(1, min(2, int(depth)))
         limit = max(1, min(self.config.max_results, int(limit)))
@@ -410,16 +420,27 @@ class RetrievalService:
                 limit=limit,
                 relationship_types=relationship_types,
                 max_hub_degree=max_hub_degree,
+                forensic_mode=forensic_mode,
             )
             data["disambiguation"] = {
                 "ambiguous": bool(resolved.get("ambiguous")),
                 "resolution_status": resolved.get("resolution_status"),
                 "candidate_senses": resolved.get("senses", [])[:6],
                 "canonical_matches": resolved.get("canonical_matches", [])[:4],
+                "negative_identity_constraints": self.consolidation.list_identity_constraints(
+                    concept, limit=6
+                ),
             }
-            data["formal_mechanisms"] = self.consolidation.search_mechanisms(
-                concept, limit=4
+            mechs = self.consolidation.search_mechanisms(
+                concept, limit=4, min_score=1.2, exclude_stale=not forensic_mode
             )
+            data["formal_mechanisms"] = mechs
+            if not mechs and self.consolidation.available():
+                data["mechanism_coverage_note"] = (
+                    f"No consolidated FormalMechanism specifically matched '{concept}' above "
+                    "the scientific specificity threshold. Unrelated mechanisms were intentionally "
+                    "withheld to avoid false-positive attachments."
+                )
             if resolved.get("ambiguous"):
                 data["disambiguation_warning"] = (
                     f"Term '{concept}' has {len(resolved.get('senses', []))} distinct scientific senses. "
@@ -437,6 +458,7 @@ class RetrievalService:
                 "l": limit,
                 "rt": relationship_types or [],
                 "h": max_hub_degree,
+                "fm": forensic_mode,
             },
             _compute,
         )
@@ -444,16 +466,26 @@ class RetrievalService:
     # ── Tool 4: find_evidence ────────────────────────────────────────────────
 
     def find_evidence(
-        self, question: str, *, limit: int = 10, include_code: bool = True
+        self,
+        question: str,
+        *,
+        limit: int = 10,
+        include_code: bool = True,
+        forensic_mode: bool = False,
     ) -> tuple[dict[str, Any], bool]:
         limit = max(1, min(self.config.max_results, int(limit)))
 
         def _compute() -> dict[str, Any]:
             snap = self.get_status_snapshot()
             entities = self.graph.find_evidence_entities(
-                question, limit=limit, include_code=include_code
+                question,
+                limit=limit,
+                include_code=include_code,
+                forensic_mode=forensic_mode,
             )
-            graph_papers = self.graph.search_papers(question, limit=limit)
+            graph_papers = self.graph.search_papers(
+                question, limit=limit, forensic_mode=forensic_mode
+            )
             papers = self._enrich_and_merge_papers(
                 graph_papers, query=question, limit=limit
             )
@@ -498,16 +530,23 @@ class RetrievalService:
                 if a.get("name") in epi_map:
                     a["epistemic_class"] = epi_map[a["name"]]["epistemic_class"]
 
-            mechs = self.consolidation.search_mechanisms(question, limit=4)
+            mechs = self.consolidation.search_mechanisms(
+                question, limit=4, min_score=1.2, exclude_stale=not forensic_mode
+            )
+            claims = self.consolidation.search_claims(question, limit=min(limit, 6))
 
             return {
                 "question": question,
+                "retrieval_mode": "forensic_raw_legacy"
+                if forensic_mode
+                else "scientific_default",
                 "epistemic_note": (
-                    "Items below include consolidated FormalMechanisms and LLM-extracted paper-local "
-                    "concepts, theorems, algorithms, and findings. Check `epistemic_class` / `proof_status` "
-                    "and verify critical claims with get_source_passage."
+                    "Items below include consolidated FormalMechanisms, structured claims, and LLM-extracted "
+                    "paper-local concepts, theorems, algorithms, and findings. Check `epistemic_class` / "
+                    "`proof_status` / `origin_type` and verify critical claims with get_source_passage."
                 ),
                 "formal_mechanisms": mechs,
+                "structured_claims": claims,
                 "theorems": entities["theorems"],
                 "algorithms": entities["algorithms"],
                 "concepts": entities["concepts"],
@@ -517,13 +556,21 @@ class RetrievalService:
             }
 
         return self._cached(
-            "find_evidence", {"q": question, "l": limit, "ic": include_code}, _compute
+            "find_evidence",
+            {"q": question, "l": limit, "ic": include_code, "fm": forensic_mode},
+            _compute,
         )
 
     # ── Tool 5: find_connections ─────────────────────────────────────────────
 
     def find_connections(
-        self, source: str, target: str, *, max_depth: int = 3, limit: int = 10
+        self,
+        source: str,
+        target: str,
+        *,
+        max_depth: int = 3,
+        limit: int = 10,
+        forensic_mode: bool = False,
     ) -> tuple[dict[str, Any], bool]:
         max_depth = max(1, min(self.config.max_traversal_depth, int(max_depth)))
         limit = max(1, min(25, int(limit)))
@@ -532,7 +579,11 @@ class RetrievalService:
             snap = self.get_status_snapshot()
             mech_bridges = self.consolidation.find_mechanism_bridge(source, target)
             res = self.graph.find_connections(
-                source, target, max_depth=max_depth, limit=limit
+                source,
+                target,
+                max_depth=max_depth,
+                limit=limit,
+                forensic_mode=forensic_mode,
             )
             if mech_bridges:
                 existing = res.get("connections") or []
@@ -544,7 +595,7 @@ class RetrievalService:
 
         return self._cached(
             "find_connections",
-            {"s": source, "t": target, "d": max_depth, "l": limit},
+            {"s": source, "t": target, "d": max_depth, "l": limit, "fm": forensic_mode},
             _compute,
         )
 
@@ -612,7 +663,9 @@ class RetrievalService:
             ]
 
             mech_lims = []
-            for m in self.consolidation.search_mechanisms(claim_or_topic, limit=4):
+            for m in self.consolidation.search_mechanisms(
+                claim_or_topic, limit=4, min_score=1.2
+            ):
                 for ltxt in m.get("known_limitations", []):
                     mech_lims.append(
                         {
@@ -625,14 +678,29 @@ class RetrievalService:
             conflict_rels = self.consolidation.get_counterevidence_relationships(
                 claim_or_topic, limit=limit
             )
+            relevant_claims = self.consolidation.search_claims(
+                claim_or_topic, limit=limit
+            )
+            cov = snap.get("consolidation", {})
+            claims_cov = cov.get("claims_and_conflicts", {})
 
             return {
                 "topic": claim_or_topic,
                 "schema_note": (
-                    "Combines consolidated G_4 conflict/incompatibility edges and FormalMechanism limitations "
-                    "with paper-local documented limitations, failure modes, assumptions, open questions, and bounds."
+                    "Combines consolidated G_4 conflict/tension/applicability-limit edges, structured "
+                    "scientific claims, and FormalMechanism limitations with paper-local documented "
+                    "limitations, failure modes, assumptions, open questions, and bounds. "
+                    "Distinguishes DIFFERENT_EXPERIMENTAL_REGIME and LIMITS_APPLICABILITY_OF from "
+                    "DIRECTLY_CONTRADICTS; always inspect applicability conditions and source passages."
                 ),
+                "conflict_layer_status": {
+                    "structured_claims_indexed": claims_cov.get("total_claims", 0),
+                    "conflict_candidates_indexed": claims_cov.get("conflict_candidates", 0),
+                    "verified_conflicts_indexed": claims_cov.get("verified_conflicts", 0),
+                    "matched_conflicts_for_topic": len(conflict_rels),
+                },
                 "consolidated_conflicts_and_incompatibilities": conflict_rels,
+                "structured_scientific_claims": relevant_claims,
                 "mechanism_limitations": mech_lims[:limit],
                 "limitations_and_failure_modes": limitations[:limit],
                 "critiques_and_open_questions": critiques_and_open_questions[:limit],
@@ -785,11 +853,16 @@ class RetrievalService:
                 "canonical_matches"
             ) or self.consolidation.search_canonical_concepts(question, limit=5)
             sense_hits = resolved_q.get("senses") or []
-            mech_hits = self.consolidation.search_mechanisms(question, limit=3)
+            mech_hits = self.consolidation.search_mechanisms(
+                question, limit=3, min_score=1.2, exclude_stale=True
+            )
             eq_res = self.consolidation.find_equivalences(
                 question, include_candidates=True, limit=4
             )
             eq_hits = eq_res.get("equivalences") or []
+            conflict_hits = self.consolidation.get_counterevidence_relationships(
+                question, limit=3
+            )
 
             verification_gaps: list[str] = []
             neo_only_cnt = sum(1 for p in papers if p.get("source") == "neo4j_only")
@@ -799,7 +872,11 @@ class RetrievalService:
                 )
             if not mech_hits and self.consolidation.available():
                 verification_gaps.append(
-                    "No consolidated FormalMechanism matched this query yet; relying on paper-local extractions."
+                    "No consolidated FormalMechanism matched this query above the specificity threshold; relying on paper-local extractions."
+                )
+            if conflict_hits:
+                verification_gaps.append(
+                    f"{len(conflict_hits)} G_4 conflict/tension/applicability-limit candidate(s) exist for this topic; call find_counterevidence to inspect regimes and assumptions."
                 )
 
             return build_knowledge_packet(
@@ -863,15 +940,19 @@ class RetrievalService:
 
         def _compute() -> dict[str, Any]:
             snap = self.get_status_snapshot()
-            mechs = self.consolidation.search_mechanisms(query, limit=limit)
+            mechs = self.consolidation.search_mechanisms(
+                query, limit=limit, min_score=1.0
+            )
             cov = snap.get("consolidation", {})
-            return {
+            out: dict[str, Any] = {
                 "query": query,
                 "count": len(mechs),
                 "mechanisms": mechs,
                 "ranking_note": (
-                    "Mechanisms are ranked using query match + configurable fundamentality heuristic "
-                    "F(m) = w1*D + w2*C + w3*R + w4*V - w5*A (retrieval heuristic, not scientific truth)."
+                    "Mechanisms are ranked using domain-specific match + configurable fundamentality "
+                    "heuristic F(m) = w1*D + w2*C + w3*R + w4*V - w5*A (experimental retrieval heuristic, "
+                    "not scientific truth; provisional/auto-mined support is discounted at 0.25x). "
+                    "Inspect `fundamentality_breakdown`, `origin_type`, and `lifecycle_state`."
                 ),
                 "coverage_note": (
                     f"Consolidation layer currently holds {cov.get('mechanisms', {}).get('formal_mechanisms', 0)} "
@@ -879,6 +960,13 @@ class RetrievalService:
                 ),
                 "freshness": snap["freshness"],
             }
+            if not mechs:
+                out["uncertainty_note"] = (
+                    f"No FormalMechanism matched '{query}' above the specificity threshold. "
+                    "PGIS withholds weakly overlapping mechanisms rather than returning false-positive "
+                    "lexical hits; use search_concepts or find_evidence for paper-local coverage."
+                )
+            return out
 
         return self._cached("search_mechanisms", {"q": query, "l": limit}, _compute)
 
@@ -940,12 +1028,26 @@ class RetrievalService:
                 }
                 for ph, p in sql_papers.items()
             ]
-            return {
+            warnings: list[str] = []
+            if mech.get("lifecycle_state") == "stale":
+                warnings.append(
+                    "This mechanism is currently marked `stale` due to an upstream canonical revision "
+                    "and is queued for revalidation."
+                )
+            if mech.get("origin_type") == "auto_mined_candidate":
+                warnings.append(
+                    "This mechanism is an `auto_mined_candidate` (not manually verified or symbolically proved); "
+                    "verify equations and assumptions against supporting source passages."
+                )
+            out: dict[str, Any] = {
                 "found": True,
                 "mechanism": mech,
                 "supporting_literature": supporting_literature,
                 "freshness": snap["freshness"],
             }
+            if warnings:
+                out["integrity_warnings"] = warnings
+            return out
 
         return self._cached("get_mechanism", {"m": mechanism_id_or_name}, _compute)
 
@@ -1059,3 +1161,62 @@ class RetrievalService:
         return self._cached(
             "get_provenance", {"i": identifier, "t": entity_type}, _compute
         )
+
+    # ── Tool 15: report_anomaly (Controlled Untrusted Audit Lead Intake) ─────
+
+    def report_anomaly(
+        self,
+        *,
+        query_text: str,
+        tool_used: str,
+        anomaly_type: str,
+        explanation: str,
+        entity_ids: list[str] | None = None,
+        supporting_evidence: str = "",
+        reporter_id: str = "agent",
+    ) -> dict[str, Any]:
+        """Validate, deduplicate, rate-limit, and enqueue an untrusted audit lead.
+
+        NEVER modifies scientific knowledge (canonical concepts, mechanisms,
+        relationships, or Neo4j/SQLite source data) directly.
+        """
+        valid_types = {
+            "acronym_collision",
+            "false_canonical_merge",
+            "polysemy_conflation",
+            "lexical_hub_pollution",
+            "mechanism_false_positive",
+            "stale_or_invalid_score",
+            "missing_conflict_or_tension",
+            "provenance_mismatch",
+            "other",
+        }
+        atype = (anomaly_type or "").strip().lower()
+        if atype not in valid_types:
+            return {
+                "accepted": False,
+                "error": f"Invalid anomaly_type '{anomaly_type}'. Must be one of: {sorted(valid_types)}.",
+            }
+        if len((explanation or "").strip()) < 10:
+            return {
+                "accepted": False,
+                "error": "explanation must be at least 10 characters describing the observed anomaly.",
+            }
+        from paper_consolidator.store import ConsolidationStore
+
+        snap = self.get_status_snapshot()
+        wm = snap.get("freshness", {}).get("watermark", "")
+        wstore = ConsolidationStore(self.config.consolidation_db_path, read_only=False)
+        res = wstore.submit_anomaly_report(
+            query_text=query_text,
+            tool_used=tool_used,
+            anomaly_type=atype,
+            explanation=explanation,
+            entity_ids=entity_ids or [],
+            supporting_evidence=supporting_evidence,
+            corpus_watermark=wm,
+            reporter_id=reporter_id,
+            max_per_hour=60,
+        )
+        res["corpus_watermark"] = wm
+        return res

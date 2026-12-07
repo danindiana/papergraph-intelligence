@@ -641,3 +641,199 @@ senses:
   - equilibrium
   - thermodynamic
   - canonical ensemble
+- term: RL
+  canonical_key: reinforcement learning
+  preferred_name: Reinforcement Learning (RL)
+  aliases:
+  - Reinforcement Learning
+  - Reinforcement Learning (RL)
+  acronym_expansions:
+  - 'RL: Reinforcement Learning'
+  discipline: machine_learning
+  definition: Sequential decision-making machine learning paradigm in which an agent learns a policy maximizing cumulative expected reward through interaction with an environment.
+  mechanism_summary: Policy or value function updated via temporal-difference or policy-gradient estimates from environment transitions (s, a, r, s').
+  inputs_outputs: 'Inputs: state observations, scalar rewards -> Outputs: action policy pi(a|s)'
+  governing_assumptions: Markov Decision Process (MDP) or POMDP dynamics and well-defined reward signal.
+  related_terms:
+  - policy
+  - reward
+  - mdp
+  - q-learning
+  - ppo
+  - grpo
+  - agent
+  - value function
+  disambiguation_clues:
+  - reinforcement learning
+  - policy gradient
+  - reward
+  - mdp
+  - bellman
+  - agent
+  - actor-critic
+- term: RL
+  canonical_key: responsiveness level
+  preferred_name: Responsiveness Level (RL)
+  aliases:
+  - Responsiveness Level
+  - Responsiveness Level (RL)
+  acronym_expansions:
+  - 'RL: Responsiveness Level'
+  discipline: systems_and_storage
+  definition: Quantitative metric measuring how promptly a system, interface, or clinical/operational agent responds to incoming stimuli or requests.
+  mechanism_summary: Evaluates latency, reaction rate, or responsiveness score against a threshold.
+  inputs_outputs: 'Inputs: request or stimulus timestamps -> Outputs: responsiveness grade/metric'
+  governing_assumptions: Measurable stimulus-response timing under defined operational load.
+  related_terms:
+  - responsiveness
+  - latency
+  - reaction
+  - service level
+  - threshold
+  disambiguation_clues:
+  - responsiveness level
+  - response time
+  - responsiveness metric
+  - stimulus response
+- term: RM
+  canonical_key: reward model
+  preferred_name: Reward Model (RM)
+  aliases:
+  - Reward Model
+  - Reward Model (RM)
+  - Preference Reward Model
+  acronym_expansions:
+  - 'RM: Reward Model'
+  discipline: machine_learning
+  definition: Learned scalar scoring function trained on human or synthetic preference data to evaluate candidate outputs or trajectories in RLHF/alignment pipelines.
+  mechanism_summary: Maps (prompt, response) or (state, action) to scalar reward r_phi(x, y) via Bradley-Terry preference loss.
+  inputs_outputs: 'Inputs: context x, candidate output y -> Outputs: scalar preference score r(x,y)'
+  governing_assumptions: Preference transitivity under Bradley-Terry or Plackett-Luce model; distribution alignment between RM and policy.
+  related_terms:
+  - rlhf
+  - preference
+  - bradley-terry
+  - alignment
+  - reward hacking
+  - policy optimization
+  disambiguation_clues:
+  - reward model
+  - rlhf
+  - preference dataset
+  - bradley-terry
+  - reward score
+  - alignment
+- term: RM
+  canonical_key: risk management
+  preferred_name: Risk Management / Risk Management Action (RM)
+  aliases:
+  - Risk Management
+  - Risk Management (RM)
+  - Risk Management Action
+  - Risk Management Action (RM)
+  acronym_expansions:
+  - 'RM: Risk Management'
+  - 'RM: Risk Management Action'
+  discipline: security_and_cryptography
+  definition: Governance, operational, or safety-control procedure for identifying, assessing, mitigating, or transferring technical, clinical, or financial risks.
+  mechanism_summary: Evaluates hazard probability and severity and executes mitigation controls or compliance actions.
+  inputs_outputs: 'Inputs: hazard assessment, risk thresholds -> Outputs: risk mitigation action or control decision'
+  governing_assumptions: Explicit risk taxonomy, tolerance bounds, and governance accountability.
+  related_terms:
+  - hazard
+  - mitigation
+  - compliance
+  - safety governance
+  - risk assessment
+  disambiguation_clues:
+  - risk management
+  - hazard
+  - mitigation
+  - governance
+  - compliance
+  - safety control
+- term: INR
+  canonical_key: implicit neural representation
+  preferred_name: Implicit Neural Representation (INR)
+  aliases:
+  - Implicit Neural Representation
+  - Implicit Neural Representation (INR)
+  - Neural Implicit Representation
+  - Neural Implicit Representation (INR)
+  - Coordinate MLP
+  acronym_expansions:
+  - 'INR: Implicit Neural Representation'
+  discipline: machine_learning
+  definition: Continuous neural network parameterization mapping spatial or spatiotemporal coordinates directly to signal values (e.g., images, 3D SDFs, radiance fields / NeRF, SIREN).
+  mechanism_summary: Coordinate MLP f_theta(x) with periodic/Fourier positional encodings represents continuous signals independent of grid resolution.
+  inputs_outputs: 'Inputs: continuous coordinate x in R^d -> Outputs: signal value (RGB, density, SDF, amplitude)'
+  governing_assumptions: Smooth or piecewise-smooth underlying signal; sufficient frequency bandwidth via Fourier features or sinusoidal activations.
+  related_terms:
+  - nerf
+  - siren
+  - coordinate network
+  - signed distance
+  - fourier features
+  - 3d reconstruction
+  disambiguation_clues:
+  - implicit neural
+  - coordinate
+  - siren
+  - nerf
+  - sdf
+  - fourier feature
+  - continuous signal
+- term: INR
+  canonical_key: incremental noise ratio
+  preferred_name: Incremental Noise Ratio (INR)
+  aliases:
+  - Incremental Noise Ratio
+  - Incremental Noise Ratio (INR)
+  acronym_expansions:
+  - 'INR: Incremental Noise Ratio'
+  discipline: mathematics_and_probability
+  definition: Signal-processing or statistical ratio quantifying incremental noise variance introduced across successive stages, measurements, or perturbations.
+  mechanism_summary: Computes ratio of added noise power to baseline noise or signal power per step.
+  inputs_outputs: 'Inputs: baseline and perturbed signal/noise variances -> Outputs: scalar noise ratio'
+  governing_assumptions: Additive or separable noise variance components.
+  related_terms:
+  - noise ratio
+  - variance
+  - snr
+  - perturbation
+  - signal processing
+  disambiguation_clues:
+  - incremental noise
+  - noise ratio
+  - variance ratio
+  - snr
+- term: SNN
+  canonical_key: spiking neural network
+  preferred_name: Spiking Neural Network (SNN)
+  aliases:
+  - Spiking Neural Network
+  - Spiking Neural Network (SNN)
+  - Spike Neural Network
+  - Spike Neural Network (SNN)
+  - Spiking Neural Networks
+  acronym_expansions:
+  - 'SNN: Spiking Neural Network'
+  discipline: cognitive_neuroscience
+  definition: Neuromorphic neural network communicating via discrete, event-driven temporal spikes (e.g., Leaky Integrate-and-Fire neurons) trained with surrogate gradients or STDP.
+  mechanism_summary: Membrane potential integrates weighted input spikes with leak decay and emits a spike upon crossing threshold.
+  inputs_outputs: 'Inputs: spike trains -> Outputs: output spike trains / firing rates'
+  governing_assumptions: Discrete or continuous membrane integration dynamics; surrogate gradient or local plasticity rule.
+  related_terms:
+  - lif neuron
+  - spike train
+  - neuromorphic
+  - surrogate gradient
+  - stdp
+  - membrane potential
+  disambiguation_clues:
+  - spiking
+  - spike neural
+  - lif
+  - membrane potential
+  - neuromorphic
+  - stdp

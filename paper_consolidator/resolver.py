@@ -24,10 +24,12 @@ import httpx
 
 from paper_consolidator.config import ConsolidatorConfig
 from paper_consolidator.normalization import (
+    are_expanded_names_compatible,
     compute_initials,
     extract_base_and_acronym,
     informative_tokens,
     is_lexical_noise,
+    is_pure_acronym,
     normalize_concept_key,
     unicode_clean,
 )
@@ -886,6 +888,119 @@ SEED_AMBIGUOUS_SENSES: list[dict[str, Any]] = [
 ]
 
 
+# Explicit negative identity constraints seeded for known acronym/polysemy collisions (Section 3)
+SEED_NEGATIVE_CONSTRAINTS: list[dict[str, Any]] = [
+    {
+        "constraint_type": "CANNOT_LINK",
+        "entity_a_key": "reinforcement learning",
+        "entity_b_key": "responsiveness level",
+        "entity_a_label": "Reinforcement Learning (RL)",
+        "entity_b_label": "Responsiveness Level (RL)",
+        "shared_acronym": "RL",
+        "rationale": "Unrelated concepts sharing only the acronym RL (machine learning paradigm vs responsiveness metric).",
+    },
+    {
+        "constraint_type": "CANNOT_LINK",
+        "entity_a_key": "reward model",
+        "entity_b_key": "risk management action",
+        "entity_a_label": "Reward Model (RM)",
+        "entity_b_label": "Risk Management Action (RM)",
+        "shared_acronym": "RM",
+        "rationale": "Unrelated concepts sharing acronym RM (RLHF preference scoring model vs safety/risk governance action).",
+    },
+    {
+        "constraint_type": "CANNOT_LINK",
+        "entity_a_key": "reward model",
+        "entity_b_key": "risk management",
+        "entity_a_label": "Reward Model (RM)",
+        "entity_b_label": "Risk Management (RM)",
+        "shared_acronym": "RM",
+        "rationale": "Unrelated concepts sharing acronym RM.",
+    },
+    {
+        "constraint_type": "CANNOT_LINK",
+        "entity_a_key": "implicit neural representation",
+        "entity_b_key": "incremental noise ratio",
+        "entity_a_label": "Implicit Neural Representation (INR)",
+        "entity_b_label": "Incremental Noise Ratio (INR)",
+        "shared_acronym": "INR",
+        "rationale": "Unrelated concepts sharing acronym INR (continuous coordinate neural field vs noise ratio metric).",
+    },
+    {
+        "constraint_type": "INCOMPATIBLE_SENSE",
+        "entity_a_key": "drift diffusion decision model",
+        "entity_b_key": "generative diffusion model",
+        "entity_a_label": "Drift-Diffusion Decision Model (DDM)",
+        "entity_b_label": "Generative Diffusion Model (DDPM)",
+        "shared_acronym": "",
+        "rationale": "Cognitive perceptual decision first-passage model vs deep generative score-based reverse diffusion.",
+    },
+    {
+        "constraint_type": "INCOMPATIBLE_SENSE",
+        "entity_a_key": "biological memory replay",
+        "entity_b_key": "security replay attack",
+        "entity_a_label": "Biological Neural / Hippocampal Replay",
+        "entity_b_label": "Cryptographic / OAuth Token-Replay Attack",
+        "shared_acronym": "",
+        "rationale": "Hippocampal sharp-wave ripple reactivation vs network authentication credential replay.",
+    },
+    {
+        "constraint_type": "INCOMPATIBLE_SENSE",
+        "entity_a_key": "biological memory consolidation",
+        "entity_b_key": "inference serving consolidation",
+        "entity_a_label": "Biological Memory Consolidation",
+        "entity_b_label": "Inference-Serving Consolidation",
+        "shared_acronym": "",
+        "rationale": "Neurobiological synaptic/systems memory stabilization vs GPU workload co-location.",
+    },
+    {
+        "constraint_type": "CANNOT_LINK",
+        "entity_a_key": "process reward model",
+        "entity_b_key": "probabilistic regression model",
+        "entity_a_label": "Process Reward Model (PRM)",
+        "entity_b_label": "Probabilistic Regression Model (PRM)",
+        "shared_acronym": "PRM",
+        "rationale": "Step-level RLHF reasoning reward model vs statistical probabilistic regression.",
+    },
+    {
+        "constraint_type": "CANNOT_LINK",
+        "entity_a_key": "process reward model",
+        "entity_b_key": "perturbation random masking",
+        "entity_a_label": "Process Reward Model (PRM)",
+        "entity_b_label": "Perturbation Random Masking (PRM)",
+        "shared_acronym": "PRM",
+        "rationale": "Unrelated mechanisms sharing acronym PRM.",
+    },
+    {
+        "constraint_type": "CANNOT_LINK",
+        "entity_a_key": "symbolic regression",
+        "entity_b_key": "super resolution",
+        "entity_a_label": "Symbolic Regression (SR)",
+        "entity_b_label": "Super-Resolution (SR)",
+        "shared_acronym": "SR",
+        "rationale": "Unrelated tasks sharing acronym SR.",
+    },
+    {
+        "constraint_type": "CANNOT_LINK",
+        "entity_a_key": "decision transformer",
+        "entity_b_key": "distance transform",
+        "entity_a_label": "Decision Transformer (DT)",
+        "entity_b_label": "Distance Transform (DT)",
+        "shared_acronym": "DT",
+        "rationale": "Sequence-modeling offline RL architecture vs geometric distance transform.",
+    },
+    {
+        "constraint_type": "CANNOT_LINK",
+        "entity_a_key": "contrastive divergence",
+        "entity_b_key": "chamfer distance",
+        "entity_a_label": "Contrastive Divergence (CD)",
+        "entity_b_label": "Chamfer Distance (CD)",
+        "shared_acronym": "CD",
+        "rationale": "Energy-based model training objective vs point-cloud metric sharing acronym CD.",
+    },
+]
+
+
 def infer_disciplines(text: str) -> list[str]:
     """Infer likely scientific disciplines from text using bounded keyword scoring."""
     tokens = set(informative_tokens(text))
@@ -980,7 +1095,17 @@ class EntityResolver:
                 }
             )
             seeded_senses += 1
-        return {"canonical_concepts_seeded": seeded_cc, "senses_seeded": seeded_senses}
+
+        seeded_constraints = 0
+        for nc in SEED_NEGATIVE_CONSTRAINTS:
+            if self.store.add_identity_constraint(**nc):
+                seeded_constraints += 1
+
+        return {
+            "canonical_concepts_seeded": seeded_cc,
+            "senses_seeded": seeded_senses,
+            "negative_constraints_seeded": seeded_constraints,
+        }
 
     def resolve_and_assign(
         self,
@@ -1018,81 +1143,138 @@ class EntityResolver:
             ]
         )
         inferred_discs = infer_disciplines(full_ctx)
+        bare_acronym = is_pure_acronym(raw) or (
+            len(norm_key.split()) == 1 and len(norm_key) <= 4
+        )
 
-        # 1. Check explicit multi-sense ambiguous term registry first (prevents polysemy absorption!)
-        sense_candidates = self._find_matching_senses(raw, base_name, acronym, norm_key)
+        # 1. Check multi-sense registry conservatively:
+        #    - For bare acronyms / single ambiguous head terms (e.g. 'Diffusion', 'LBA', 'RL', 'RM', 'INR'),
+        #      require strong contextual disambiguation or return HAS_SENSE candidates without merging.
+        #    - For expanded phrases (e.g. 'Reinforcement Learning (RL)', 'Softmax Policy Mirror Ascent'),
+        #      NEVER allow a shared acronym or shared head word to override an incompatible expanded name!
+        sense_candidates = self._find_matching_senses(
+            raw, base_name, acronym, norm_key, bare_acronym=bare_acronym
+        )
         if sense_candidates:
-            best_sense, best_score, second_score = self._score_senses(
-                sense_candidates, full_ctx, inferred_discs
-            )
-            # Clear disambiguation winner?
-            if (
-                best_sense is not None
-                and best_score >= 2.0
-                and (best_score - second_score) >= 1.0
-            ):
-                cid = best_sense["canonical_id"]
-                self.store.upsert_canonical_concept(
-                    {
-                        "canonical_id": cid,
-                        "preferred_name": best_sense["preferred_name"],
-                        "normalized_key": norm_key,
-                        "aliases": [raw],
-                        "acronym_expansions": [f"{acronym}: {base_name}"]
-                        if acronym
-                        else [],
-                        "disciplines": [best_sense["discipline"]] + inferred_discs,
-                        "supporting_papers": [paper_hash] if paper_hash else [],
-                        "source_entities": [raw],
-                    }
+            compatible_senses: list[dict[str, Any]] = []
+            incompatible_senses: list[dict[str, Any]] = []
+            for sc in sense_candidates:
+                sc_cc = self.store.get_canonical_by_id(sc["canonical_id"])
+                sc_key = (
+                    sc_cc["normalized_key"]
+                    if sc_cc
+                    else normalize_concept_key(sc["preferred_name"])
                 )
-                self.store.upsert_concept_assignment(
-                    {
-                        "source_concept_name": raw,
-                        "normalized_source_name": norm_key,
-                        "canonical_id": cid,
-                        "sense_id": best_sense["sense_id"],
-                        "relation_type": "INSTANCE_OF",
-                        "confidence": round(min(0.95, 0.65 + 0.06 * best_score), 3),
-                        "match_method": "context_disambiguated_sense",
-                        "evidence_papers": [paper_hash] if paper_hash else [],
-                        "creation_method": "semantic_candidate",
-                        "verification_status": "verified_conditional",
-                    }
-                )
-                return ResolutionOutcome(
-                    status="resolved_disambiguated",
-                    canonical_id=cid,
-                    sense_id=best_sense["sense_id"],
-                    relation_type="INSTANCE_OF",
-                    confidence=round(min(0.95, 0.65 + 0.06 * best_score), 3),
-                    match_method="context_disambiguated_sense",
-                    candidate_senses=sense_candidates,
-                )
+                if self.store.has_negative_constraint(norm_key, sc_key):
+                    incompatible_senses.append(sc)
+                    continue
+                if bare_acronym:
+                    compatible_senses.append(sc)
+                else:
+                    names_to_check = [sc["preferred_name"]] + (
+                        sc_cc.get("aliases", []) if sc_cc else []
+                    )
+                    if any(
+                        are_expanded_names_compatible(base_name, n)[0]
+                        for n in names_to_check
+                    ):
+                        compatible_senses.append(sc)
+                    else:
+                        incompatible_senses.append(sc)
 
-            # Ambiguous: do NOT silently merge into a single hub! Record HAS_SENSE candidates.
-            for sc in sense_candidates[:4]:
-                self.store.upsert_concept_assignment(
-                    {
-                        "source_concept_name": raw,
-                        "normalized_source_name": norm_key,
-                        "canonical_id": sc["canonical_id"],
-                        "sense_id": sc["sense_id"],
-                        "relation_type": "HAS_SENSE",
-                        "confidence": 0.45,
-                        "match_method": "ambiguous_sense_candidate",
-                        "evidence_papers": [paper_hash] if paper_hash else [],
-                        "creation_method": "semantic_candidate",
-                        "verification_status": "candidate_available",
-                    }
+            if not bare_acronym and not compatible_senses and incompatible_senses:
+                if acronym:
+                    for inc in incompatible_senses[:2]:
+                        inc_key = normalize_concept_key(inc["preferred_name"])
+                        if inc_key and inc_key != norm_key:
+                            self.store.add_identity_constraint(
+                                constraint_type="INCOMPATIBLE_SENSE",
+                                entity_a_key=norm_key,
+                                entity_b_key=inc_key,
+                                entity_a_label=raw,
+                                entity_b_label=inc["preferred_name"],
+                                shared_acronym=acronym,
+                                rationale=f"Auto-separated incompatible expanded names sharing acronym '{acronym}'.",
+                            )
+                sense_candidates = []
+
+            elif compatible_senses:
+                best_sense, best_score, second_score = self._score_senses(
+                    compatible_senses, full_ctx, inferred_discs
                 )
-            return ResolutionOutcome(
-                status="ambiguous_multiple_senses",
-                relation_type="HAS_SENSE",
-                confidence=0.45,
-                match_method="ambiguous_sense_candidate",
-                candidate_senses=sense_candidates,
-            )
+                multi_ok = (
+                    len(compatible_senses) > 1
+                    and best_score >= 2.5
+                    and (best_score - second_score) >= 1.2
+                )
+                single_ok = len(compatible_senses) == 1 and (
+                    not bare_acronym or best_score >= 2.2
+                )
+                if best_sense is not None and (multi_ok or single_ok):
+                    cid = best_sense["canonical_id"]
+                    cc_existing = self.store.get_canonical_by_id(cid)
+                    self.store.upsert_canonical_concept(
+                        {
+                            "canonical_id": cid,
+                            "preferred_name": best_sense["preferred_name"],
+                            "normalized_key": cc_existing["normalized_key"]
+                            if cc_existing
+                            else norm_key,
+                            "aliases": [raw],
+                            "acronym_expansions": [f"{acronym}: {base_name}"]
+                            if acronym
+                            else [],
+                            "disciplines": [best_sense["discipline"]] + inferred_discs,
+                            "supporting_papers": [paper_hash] if paper_hash else [],
+                            "source_entities": [raw],
+                        }
+                    )
+                    self.store.upsert_concept_assignment(
+                        {
+                            "source_concept_name": raw,
+                            "normalized_source_name": norm_key,
+                            "canonical_id": cid,
+                            "sense_id": best_sense["sense_id"],
+                            "relation_type": "INSTANCE_OF",
+                            "confidence": round(min(0.95, 0.65 + 0.06 * best_score), 3),
+                            "match_method": "context_disambiguated_sense",
+                            "evidence_papers": [paper_hash] if paper_hash else [],
+                            "creation_method": "semantic_candidate",
+                            "verification_status": "verified_conditional",
+                        }
+                    )
+                    return ResolutionOutcome(
+                        status="resolved_disambiguated",
+                        canonical_id=cid,
+                        sense_id=best_sense["sense_id"],
+                        relation_type="INSTANCE_OF",
+                        confidence=round(min(0.95, 0.65 + 0.06 * best_score), 3),
+                        match_method="context_disambiguated_sense",
+                        candidate_senses=compatible_senses,
+                    )
+
+                for sc in compatible_senses[:4]:
+                    self.store.upsert_concept_assignment(
+                        {
+                            "source_concept_name": raw,
+                            "normalized_source_name": norm_key,
+                            "canonical_id": sc["canonical_id"],
+                            "sense_id": sc["sense_id"],
+                            "relation_type": "HAS_SENSE",
+                            "confidence": 0.45,
+                            "match_method": "ambiguous_sense_candidate",
+                            "evidence_papers": [paper_hash] if paper_hash else [],
+                            "creation_method": "semantic_candidate",
+                            "verification_status": "candidate_available",
+                        }
+                    )
+                return ResolutionOutcome(
+                    status="ambiguous_multiple_senses",
+                    relation_type="HAS_SENSE",
+                    confidence=0.45,
+                    match_method="ambiguous_sense_candidate",
+                    candidate_senses=compatible_senses,
+                )
 
         # 2. Exact normalized key lookup (bounded indexed lookup)
         exact_matches = self.store.get_canonical_by_key(norm_key)
@@ -1208,13 +1390,25 @@ class EntityResolver:
                 match_method="domain_split_new_sense",
             )
 
-        # 3. Bounded candidate search for near-variants (e.g. acronym expansion or high lexical overlap)
+        # 3. Bounded candidate search for near-variants (morphological/alias variants)
         candidates = self.store.search_canonical_concepts(base_name, limit=8)
         for cand in candidates:
-            # Check alias exact normalized match (e.g. 'Binary Neural Networks' -> 'Binarized Neural Network (BNN)')
-            alias_keys = {normalize_concept_key(a) for a in cand.get("aliases", [])}
-            alias_keys.add(cand["normalized_key"])
-            if norm_key in alias_keys:
+            if self.store.has_negative_constraint(norm_key, cand["normalized_key"]):
+                continue
+
+            names_to_check = [cand["preferred_name"]] + list(cand.get("aliases", []))
+            compat_ok, compat_sim, compat_reason = False, 0.0, ""
+            for n in names_to_check:
+                ok, sim, rsn = are_expanded_names_compatible(base_name, n)
+                if ok and sim > compat_sim:
+                    compat_ok, compat_sim, compat_reason = True, sim, rsn
+
+            if compat_ok:
+                cand_discs = set(cand.get("disciplines") or [])
+                in_discs = set(inferred_discs)
+                def_sim = _token_jaccard(definition, cand.get("definition", ""))
+                if cand_discs and in_discs and not (cand_discs & in_discs) and def_sim < 0.12:
+                    continue
                 cid = cand["canonical_id"]
                 self.store.upsert_canonical_concept(
                     {
@@ -1236,8 +1430,8 @@ class EntityResolver:
                         "normalized_source_name": norm_key,
                         "canonical_id": cid,
                         "relation_type": "ALIAS_OF",
-                        "confidence": 0.88,
-                        "match_method": "normalized_alias_match",
+                        "confidence": round(min(0.94, compat_sim), 3),
+                        "match_method": f"compatible_{compat_reason}",
                         "evidence_papers": [paper_hash] if paper_hash else [],
                         "creation_method": "semantic_candidate",
                         "verification_status": "verified_conditional",
@@ -1247,8 +1441,8 @@ class EntityResolver:
                     status="resolved_exact",
                     canonical_id=cid,
                     relation_type="ALIAS_OF",
-                    confidence=0.88,
-                    match_method="normalized_alias_match",
+                    confidence=round(min(0.94, compat_sim), 3),
+                    match_method=f"compatible_{compat_reason}",
                 )
 
             # Check strong similarity WITHOUT auto-merging -> CANDIDATE_SAME_AS!
@@ -1452,7 +1646,13 @@ class EntityResolver:
         }
 
     def _find_matching_senses(
-        self, raw: str, base_name: str, acronym: str | None, norm_key: str
+        self,
+        raw: str,
+        base_name: str,
+        acronym: str | None,
+        norm_key: str,
+        *,
+        bare_acronym: bool = False,
     ) -> list[dict[str, Any]]:
         seen_ids: set[str] = set()
         found: list[dict[str, Any]] = []
@@ -1463,14 +1663,12 @@ class EntityResolver:
                     seen_ids.add(item["sense_id"])
                     found.append(item)
 
-        # Direct term lookup (e.g., "Diffusion", "Consolidation", "Replay", "LBA", "BNN")
         for probe in filter(
             None, {raw.lower(), base_name.lower(), norm_key, (acronym or "").lower()}
         ):
             _add(self.store.get_senses_for_term(probe))
 
-        # Check head-word ambiguity (e.g., "LBA Indirection" -> LBA, "Anti-Replay Protection" -> replay, "Memory Consolidation" -> consolidation)
-        if not found:
+        if not found and (bare_acronym or len(norm_key.split()) <= 3):
             toks = re.findall(r"[A-Za-z0-9]+", raw.lower())
             for tok in toks:
                 if tok in (
@@ -1479,8 +1677,9 @@ class EntityResolver:
                     "replay",
                     "lba",
                     "bnn",
-                    "softmax",
-                    "boltzmann",
+                    "rl",
+                    "rm",
+                    "inr",
                 ):
                     _add(self.store.get_senses_for_term(tok))
         return found

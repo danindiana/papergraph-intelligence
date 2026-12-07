@@ -61,6 +61,33 @@ def main() -> int:
     p_mine.add_argument("--min-papers", type=int, default=3)
     p_mine.add_argument("--limit", type=int, default=50)
 
+    p_rep = sub.add_parser(
+        "repair-contaminated",
+        help="Detect and reversibly split contaminated canonical clusters, clean Greek-symbol senses, and revalidate stale mechanisms.",
+    )
+    p_rep.add_argument("--limit", type=int, default=400)
+    p_rep.add_argument("--dry-run", action="store_true")
+
+    p_aud = sub.add_parser(
+        "audit-once",
+        help="Run one bounded knowledge integrity audit cycle (scan + prioritized resolution + anomaly investigation).",
+    )
+    p_aud.add_argument("--budget", type=int, default=20)
+
+    p_clm = sub.add_parser(
+        "extract-claims",
+        help="Backfill structured scientific claims and generate scope-aware G_4 conflict/support/applicability-limit candidates.",
+    )
+    p_clm.add_argument("--limit", type=int, default=250)
+    p_clm.add_argument("--max-edges", type=int, default=200)
+
+    p_anom = sub.add_parser(
+        "anomalies",
+        help="List recorded anomaly audit leads and their investigation dispositions.",
+    )
+    p_anom.add_argument("--disposition", type=str, default=None)
+    p_anom.add_argument("--limit", type=int, default=30)
+
     sub.add_parser(
         "status", help="Show consolidation coverage and service status JSON."
     )
@@ -122,6 +149,42 @@ def main() -> int:
             limit=args.limit,
         )
         print(json.dumps(res, indent=2))
+        return 0
+
+    if args.cmd == "repair-contaminated":
+        svc = PaperConsolidator(cfg)
+        svc.resolver.seed_disambiguation_ontology()
+        if args.dry_run:
+            clusters = svc.repair.detect_contaminated_clusters(limit=args.limit)
+            print(
+                json.dumps(
+                    {"dry_run": True, "contaminated_detected": len(clusters), "sample": clusters[:25]},
+                    indent=2,
+                )
+            )
+        else:
+            res = svc.repair.repair_contaminated_batch(limit=args.limit)
+            print(json.dumps(res, indent=2))
+        return 0
+
+    if args.cmd == "audit-once":
+        svc = PaperConsolidator(cfg)
+        res = svc.auditor.run_audit_cycle(budget=args.budget)
+        print(json.dumps(res, indent=2))
+        return 0
+
+    if args.cmd == "extract-claims":
+        svc = PaperConsolidator(cfg)
+        res = svc.backfill_claims_and_conflicts(
+            paper_limit=args.limit, max_edges=args.max_edges
+        )
+        print(json.dumps(res, indent=2))
+        return 0
+
+    if args.cmd == "anomalies":
+        store = ConsolidationStore(cfg.consolidation_db_path, read_only=True)
+        res = store.list_anomaly_reports(disposition=args.disposition, limit=args.limit)
+        print(json.dumps({"count": len(res), "anomalies": res}, indent=2))
         return 0
 
     store = ConsolidationStore(cfg.consolidation_db_path, read_only=False)

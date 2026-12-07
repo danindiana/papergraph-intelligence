@@ -22,7 +22,7 @@ from typing import Any
 
 from paper_consolidator import ALGO_VERSION, SCHEMA_VERSION
 
-# Complete typed scientific relationship vocabulary (Section 13)
+# Complete typed scientific relationship vocabulary (Sections 3, 11, 13)
 SCIENTIFIC_RELATIONSHIP_TYPES: frozenset[str] = frozenset(
     {
         "INSTANCE_OF",
@@ -31,6 +31,11 @@ SCIENTIFIC_RELATIONSHIP_TYPES: frozenset[str] = frozenset(
         "CANDIDATE_SAME_AS",
         "SIMILAR_ENTITY",
         "RELATED_ENTITY",
+        "CANNOT_LINK",
+        "DISTINCT_FROM",
+        "INCOMPATIBLE_SENSE",
+        "REJECTED_IDENTITY_CANDIDATE",
+        "SUPERSEDES",
         "USES_MECHANISM",
         "INSTANTIATES_PRIMITIVE",
         "MATHEMATICALLY_EQUIVALENT_TO",
@@ -45,10 +50,67 @@ SCIENTIFIC_RELATIONSHIP_TYPES: frozenset[str] = frozenset(
         "PRESERVES_INVARIANT",
         "VIOLATES_INVARIANT",
         "INCOMPATIBLE_WITH",
+        "SUPPORTS",
         "SUPPORTS_CLAIM",
         "CONFLICTS_WITH_CLAIM",
+        "DIRECTLY_CONTRADICTS",
+        "EMPIRICALLY_DISAGREES_WITH",
+        "INCOMPATIBLE_ASSUMPTIONS",
+        "COUNTEREXAMPLE_TO",
+        "LIMITS_APPLICABILITY_OF",
+        "FAILS_TO_REPLICATE",
+        "UNRESOLVED_TENSION",
+        "DIFFERENT_EXPERIMENTAL_REGIME",
         "IMPLEMENTED_BY",
         "VERIFIED_AGAINST",
+    }
+)
+
+NEGATIVE_CONSTRAINT_TYPES: frozenset[str] = frozenset(
+    {
+        "CANNOT_LINK",
+        "DISTINCT_FROM",
+        "INCOMPATIBLE_SENSE",
+        "REJECTED_IDENTITY_CANDIDATE",
+    }
+)
+
+LIFECYCLE_STATES: frozenset[str] = frozenset(
+    {
+        "current",
+        "provisional",
+        "stale",
+        "under_review",
+        "superseded",
+        "rejected",
+        "verified_conditional",
+    }
+)
+
+ANOMALY_DISPOSITIONS: frozenset[str] = frozenset(
+    {
+        "pending_investigation",
+        "confirmed",
+        "corrected",
+        "rejected",
+        "duplicate",
+        "insufficient_evidence",
+    }
+)
+
+CONFLICT_REL_TYPES: frozenset[str] = frozenset(
+    {
+        "CONFLICTS_WITH_CLAIM",
+        "INCOMPATIBLE_WITH",
+        "VIOLATES_INVARIANT",
+        "DIRECTLY_CONTRADICTS",
+        "EMPIRICALLY_DISAGREES_WITH",
+        "INCOMPATIBLE_ASSUMPTIONS",
+        "COUNTEREXAMPLE_TO",
+        "LIMITS_APPLICABILITY_OF",
+        "FAILS_TO_REPLICATE",
+        "UNRESOLVED_TENSION",
+        "DIFFERENT_EXPERIMENTAL_REGIME",
     }
 )
 
@@ -320,6 +382,113 @@ CREATE TABLE IF NOT EXISTS sync_watermarks (
     updated_at              TEXT NOT NULL DEFAULT ''
 );
 
+-- Section 3: Versioned, reversible negative identity constraints
+CREATE TABLE IF NOT EXISTS identity_constraints (
+    constraint_id           TEXT PRIMARY KEY,
+    constraint_type         TEXT NOT NULL,
+    entity_a_key            TEXT NOT NULL,
+    entity_b_key            TEXT NOT NULL,
+    entity_a_label          TEXT NOT NULL DEFAULT '',
+    entity_b_label          TEXT NOT NULL DEFAULT '',
+    shared_acronym          TEXT NOT NULL DEFAULT '',
+    rationale               TEXT NOT NULL DEFAULT '',
+    evidence_json           TEXT NOT NULL DEFAULT '[]',
+    active                  INTEGER NOT NULL DEFAULT 1,
+    version                 TEXT NOT NULL DEFAULT '1.0.0',
+    created_at              TEXT NOT NULL DEFAULT '',
+    updated_at              TEXT NOT NULL DEFAULT ''
+);
+
+-- Section 4: Non-destructive revision & supersession history
+CREATE TABLE IF NOT EXISTS revision_history (
+    revision_id             TEXT PRIMARY KEY,
+    target_type             TEXT NOT NULL,
+    target_id               TEXT NOT NULL,
+    action                  TEXT NOT NULL,
+    superseded_by_id        TEXT NOT NULL DEFAULT '',
+    prior_snapshot_json     TEXT NOT NULL DEFAULT '{}',
+    new_snapshot_json       TEXT NOT NULL DEFAULT '{}',
+    rationale               TEXT NOT NULL DEFAULT '',
+    created_at              TEXT NOT NULL DEFAULT ''
+);
+
+-- Section 5: Dependency graph for scientific invalidation & revalidation
+CREATE TABLE IF NOT EXISTS dependency_links (
+    dep_id                  TEXT PRIMARY KEY,
+    upstream_type           TEXT NOT NULL,
+    upstream_id             TEXT NOT NULL,
+    downstream_type         TEXT NOT NULL,
+    downstream_id           TEXT NOT NULL,
+    status                  TEXT NOT NULL DEFAULT 'current',
+    updated_at              TEXT NOT NULL DEFAULT ''
+);
+
+-- Section 10: Structured scientific claims preserving scope, units & assumptions
+CREATE TABLE IF NOT EXISTS scientific_claims (
+    claim_id                    TEXT PRIMARY KEY,
+    paper_hash                  TEXT NOT NULL,
+    paper_name                  TEXT NOT NULL DEFAULT '',
+    subject                     TEXT NOT NULL,
+    predicate                   TEXT NOT NULL,
+    object_outcome              TEXT NOT NULL DEFAULT '',
+    quantitative_value          TEXT NOT NULL DEFAULT '',
+    units                       TEXT NOT NULL DEFAULT '',
+    environment_or_population   TEXT NOT NULL DEFAULT '',
+    assumptions_json            TEXT NOT NULL DEFAULT '[]',
+    applicability_conditions    TEXT NOT NULL DEFAULT '[]',
+    comparator                  TEXT NOT NULL DEFAULT '',
+    methodology                 TEXT NOT NULL DEFAULT '',
+    math_spec_json              TEXT NOT NULL DEFAULT '{}',
+    source_passage              TEXT NOT NULL DEFAULT '',
+    epistemic_class             TEXT NOT NULL DEFAULT 'extracted_proposition',
+    verification_status         TEXT NOT NULL DEFAULT 'candidate_available',
+    lifecycle_state             TEXT NOT NULL DEFAULT 'provisional',
+    created_at                  TEXT NOT NULL DEFAULT '',
+    updated_at                  TEXT NOT NULL DEFAULT ''
+);
+
+-- Section 12: Continuous prioritized knowledge integrity audit queue
+CREATE TABLE IF NOT EXISTS audit_queue (
+    audit_id                TEXT PRIMARY KEY,
+    priority                INTEGER NOT NULL DEFAULT 5,
+    audit_category          TEXT NOT NULL,
+    target_type             TEXT NOT NULL,
+    target_id               TEXT NOT NULL,
+    summary                 TEXT NOT NULL DEFAULT '',
+    details_json            TEXT NOT NULL DEFAULT '{}',
+    status                  TEXT NOT NULL DEFAULT 'pending',
+    resolution_notes        TEXT NOT NULL DEFAULT '',
+    created_at              TEXT NOT NULL DEFAULT '',
+    updated_at              TEXT NOT NULL DEFAULT ''
+);
+
+-- Section 13: Controlled external agent anomaly feedback queue (untrusted leads)
+CREATE TABLE IF NOT EXISTS anomaly_reports (
+    report_id               TEXT PRIMARY KEY,
+    fingerprint             TEXT NOT NULL UNIQUE,
+    reporter_id             TEXT NOT NULL DEFAULT 'anonymous',
+    query_text              TEXT NOT NULL,
+    tool_used               TEXT NOT NULL,
+    corpus_watermark        TEXT NOT NULL DEFAULT '',
+    entity_ids_json         TEXT NOT NULL DEFAULT '[]',
+    anomaly_type            TEXT NOT NULL,
+    explanation             TEXT NOT NULL,
+    supporting_evidence     TEXT NOT NULL DEFAULT '',
+    disposition             TEXT NOT NULL DEFAULT 'pending_investigation',
+    disposition_notes       TEXT NOT NULL DEFAULT '',
+    created_at              TEXT NOT NULL DEFAULT '',
+    updated_at              TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_id_const_pair      ON identity_constraints(entity_a_key, entity_b_key);
+CREATE INDEX IF NOT EXISTS idx_id_const_acr       ON identity_constraints(shared_acronym);
+CREATE INDEX IF NOT EXISTS idx_dep_upstream       ON dependency_links(upstream_type, upstream_id);
+CREATE INDEX IF NOT EXISTS idx_dep_downstream     ON dependency_links(downstream_type, downstream_id);
+CREATE INDEX IF NOT EXISTS idx_claims_paper       ON scientific_claims(paper_hash);
+CREATE INDEX IF NOT EXISTS idx_claims_subj        ON scientific_claims(subject);
+CREATE INDEX IF NOT EXISTS idx_audit_status_prio  ON audit_queue(status, priority);
+CREATE INDEX IF NOT EXISTS idx_anomaly_disp       ON anomaly_reports(disposition);
+
 CREATE INDEX IF NOT EXISTS idx_cc_norm_key        ON canonical_concepts(normalized_key);
 CREATE INDEX IF NOT EXISTS idx_cc_updated         ON canonical_concepts(updated_at);
 CREATE INDEX IF NOT EXISTS idx_senses_norm_term   ON concept_senses(normalized_term);
@@ -545,6 +714,41 @@ class ConsolidationStore:
         conn = self._raw_connect()
         try:
             conn.executescript(_SCHEMA_SQL)
+            # Idempotent additive column migrations for existing consolidation.db instances
+            self._ensure_columns(
+                conn,
+                "canonical_concepts",
+                [
+                    ("lifecycle_state", "TEXT NOT NULL DEFAULT 'provisional'"),
+                    ("confirmed_papers_count", "INTEGER NOT NULL DEFAULT 0"),
+                    ("provisional_papers_count", "INTEGER NOT NULL DEFAULT 0"),
+                    ("verified_disciplines_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ],
+            )
+            self._ensure_columns(
+                conn,
+                "formal_mechanisms",
+                [
+                    ("origin_type", "TEXT NOT NULL DEFAULT 'manually_seeded'"),
+                    ("lifecycle_state", "TEXT NOT NULL DEFAULT 'current'"),
+                    ("fundamentality_breakdown_json", "TEXT NOT NULL DEFAULT '{}'"),
+                ],
+            )
+            # Ensure pre-existing auto-mined candidate mechanisms are never mislabeled manually_seeded
+            conn.execute(
+                """
+                UPDATE formal_mechanisms
+                SET origin_type = 'auto_mined_candidate'
+                WHERE mechanism_id LIKE 'mech_mined_%' AND origin_type = 'manually_seeded'
+                """
+            )
+            self._ensure_columns(
+                conn,
+                "scientific_relationships",
+                [
+                    ("lifecycle_state", "TEXT NOT NULL DEFAULT 'current'"),
+                ],
+            )
             # Check if FTS5 tables already exist before creating/rebuilding
             fts_exists = conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='canonical_concepts_fts'"
@@ -569,6 +773,17 @@ class ConsolidationStore:
             conn.commit()
         finally:
             conn.close()
+
+    @staticmethod
+    def _ensure_columns(
+        conn: sqlite3.Connection, table: str, cols: list[tuple[str, str]]
+    ) -> None:
+        existing = {
+            r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()
+        }
+        for col_name, col_def in cols:
+            if col_name not in existing:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}")
 
     # ── Watermarks & Persistent PDF Inventory ────────────────────────────────
 
@@ -1674,6 +1889,26 @@ class ConsolidationStore:
                         ts,
                     ),
                 )
+            # Persist additive metadata columns (origin_type, lifecycle_state, fundamentality_breakdown)
+            origin = mech.get("origin_type") or (
+                "auto_mined_candidate" if mid.startswith("mech_mined_") else "manually_seeded"
+            )
+            lstate = mech.get("lifecycle_state") or "current"
+            breakdown = mech.get("fundamentality_breakdown")
+            if breakdown is not None:
+                conn.execute(
+                    """
+                    UPDATE formal_mechanisms
+                    SET origin_type = ?, lifecycle_state = ?, fundamentality_breakdown_json = ?
+                    WHERE mechanism_id = ?
+                    """,
+                    (origin, lstate, json.dumps(breakdown, ensure_ascii=False), mid),
+                )
+            else:
+                conn.execute(
+                    "UPDATE formal_mechanisms SET origin_type = ?, lifecycle_state = ? WHERE mechanism_id = ?",
+                    (origin, lstate, mid),
+                )
             conn.commit()
             return mid
         finally:
@@ -1704,6 +1939,22 @@ class ConsolidationStore:
             "verification_status": row["verification_status"],
             "implementation_references": _jloads(row["implementation_refs_json"], []),
             "fundamentality_score": float(row["fundamentality_score"]),
+            "origin_type": row["origin_type"]
+            if "origin_type" in row.keys()
+            else (
+                "auto_mined_candidate"
+                if str(row["mechanism_id"]).startswith("mech_mined_")
+                else "manually_seeded"
+            ),
+            "lifecycle_state": row["lifecycle_state"]
+            if "lifecycle_state" in row.keys()
+            else "current",
+            "fundamentality_breakdown": _jloads(
+                row["fundamentality_breakdown_json"]
+                if "fundamentality_breakdown_json" in row.keys()
+                else "{}",
+                {},
+            ),
             "version": row["version"],
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
@@ -1741,16 +1992,51 @@ class ConsolidationStore:
         finally:
             conn.close()
 
-    def search_mechanisms(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
+    def search_mechanisms(
+        self, query: str, limit: int = 10, *, min_score: float = 0.85
+    ) -> list[dict[str, Any]]:
+        """Sense-aware, stopword-filtered mechanism search.
+
+        Rejects generic single-token lexical false positives (e.g. 'activation function'
+        matching 'neural'/'function' inside DDPM) by requiring domain/mechanism-specific
+        overlap and excluding rejected/superseded mechanisms.
+        """
         if not self.available():
             return []
-        tokens = [
-            t.lower() for t in (query or "").replace("-", " ").split() if len(t) >= 2
+        generic_mech_stops = frozenset(
+            {
+                "the", "and", "for", "with", "that", "this", "from", "into", "over",
+                "model", "models", "method", "methods", "function", "functions",
+                "neural", "network", "networks", "layer", "layers", "process",
+                "system", "systems", "mechanism", "mechanisms", "based", "learning",
+                "algorithm", "algorithms", "operation", "operations", "value", "values",
+                "input", "output", "data", "deep", "training", "inference", "approach",
+                "how", "what", "why", "does", "related", "between", "under", "using",
+            }
+        )
+        raw_tokens = [
+            t.lower()
+            for t in re.findall(r"[A-Za-z0-9]+", (query or "").replace("-", " "))
+            if len(t) >= 2
         ]
+        specific_tokens = [t for t in raw_tokens if t not in generic_mech_stops]
         conn = self._connect()
         try:
+            ql = (query or "").strip().lower()
+            if not ql:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM formal_mechanisms
+                    WHERE coalesce(lifecycle_state, 'current') NOT IN ('rejected', 'superseded')
+                    ORDER BY fundamentality_score DESC LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+                return [self._hydrate_mechanism(r) for r in rows]
+
             rows: list[sqlite3.Row] = []
-            fts_q = _fts_query(query)
+            fts_seed = " ".join(specific_tokens) if specific_tokens else ql
+            fts_q = _fts_query(fts_seed)
             if fts_q:
                 try:
                     rows = conn.execute(
@@ -1758,6 +2044,7 @@ class ConsolidationStore:
                         SELECT m.* FROM formal_mechanisms_fts f
                         JOIN formal_mechanisms m ON m.rowid = f.rowid
                         WHERE formal_mechanisms_fts MATCH ?
+                          AND coalesce(m.lifecycle_state, 'current') NOT IN ('rejected', 'superseded')
                         ORDER BY bm25(formal_mechanisms_fts) ASC, m.fundamentality_score DESC
                         LIMIT ?
                         """,
@@ -1765,48 +2052,82 @@ class ConsolidationStore:
                     ).fetchall()
                 except sqlite3.OperationalError:
                     rows = []
-            if not rows:
+            if not rows and specific_tokens:
                 rows = conn.execute(
-                    "SELECT * FROM formal_mechanisms ORDER BY fundamentality_score DESC LIMIT 200"
+                    """
+                    SELECT * FROM formal_mechanisms
+                    WHERE coalesce(lifecycle_state, 'current') NOT IN ('rejected', 'superseded')
+                    ORDER BY fundamentality_score DESC LIMIT 200
+                    """
                 ).fetchall()
+
             scored: list[tuple[float, dict[str, Any]]] = []
-            ql = (query or "").strip().lower()
+            match_tokens = specific_tokens or raw_tokens
             for r in rows:
                 m = self._hydrate_mechanism(r)
-                blob = " ".join(
+                if m.get("lifecycle_state") in ("rejected", "superseded"):
+                    continue
+                name_blob = (m["name"] + " " + " ".join(m["aliases"])).lower()
+                struct_blob = " ".join(
                     [
-                        m["name"],
-                        " ".join(m["aliases"]),
-                        m["description"],
-                        " ".join(m["applicable_domains"]),
                         " ".join(m["equations"]),
                         " ".join(m["computational_operations"]),
                         " ".join(m["invariants"]),
+                        " ".join(m["input_types"]),
+                        " ".join(m["output_types"]),
+                        " ".join(m["applicable_domains"]),
                     ]
                 ).lower()
-                if not tokens:
-                    score = m["fundamentality_score"] + 0.1
-                else:
-                    hits = sum(1 for t in tokens if t in blob)
-                    if hits == 0:
-                        continue
-                    phrase_bonus = 2.0 if ql and ql in blob else 0.0
-                    name_bonus = (
-                        1.5
-                        if ql
-                        and (
-                            ql in m["name"].lower()
-                            or any(ql in a.lower() for a in m["aliases"])
-                        )
-                        else 0.0
-                    )
-                    score = (
-                        (hits / len(tokens)) * 3.0
-                        + phrase_bonus
-                        + name_bonus
-                        + m["fundamentality_score"]
-                    )
+                desc_blob = m["description"].lower()
+                full_blob = f"{name_blob} {struct_blob} {desc_blob}"
+
+                # Word-boundary token hits (prevents substring false positives)
+                name_hits = sum(
+                    1
+                    for t in match_tokens
+                    if re.search(rf"(?<![a-z0-9]){re.escape(t)}", name_blob)
+                )
+                struct_hits = sum(
+                    1
+                    for t in match_tokens
+                    if re.search(rf"(?<![a-z0-9]){re.escape(t)}", struct_blob)
+                )
+                desc_hits = sum(
+                    1
+                    for t in match_tokens
+                    if re.search(rf"(?<![a-z0-9]){re.escape(t)}", desc_blob)
+                )
+                total_distinct = sum(
+                    1
+                    for t in match_tokens
+                    if re.search(rf"(?<![a-z0-9]){re.escape(t)}", full_blob)
+                )
+                if total_distinct == 0:
+                    continue
+                # If query has specific tokens, require at least one specific hit in name/structure,
+                # or >=2 distinct specific hits in description (blocks single-word lexical accidents!)
+                if specific_tokens and name_hits == 0 and struct_hits == 0 and desc_hits < 2:
+                    continue
+
+                phrase_bonus = 2.5 if ql in name_blob else (1.2 if ql in full_blob else 0.0)
+                coverage = total_distinct / float(max(1, len(match_tokens)))
+                relevance = (
+                    name_hits * 1.6
+                    + struct_hits * 0.9
+                    + desc_hits * 0.35
+                    + coverage * 1.5
+                    + phrase_bonus
+                )
+                if relevance < min_score:
+                    continue
+                stale_penalty = 0.5 if m.get("lifecycle_state") == "stale" else 0.0
+                score = relevance + m["fundamentality_score"] * 0.6 - stale_penalty
                 m["retrieval_score"] = round(score, 3)
+                m["relevance_match_kind"] = (
+                    "direct_mechanism_match"
+                    if (name_hits > 0 or phrase_bonus >= 2.0)
+                    else "structural_or_domain_match"
+                )
                 scored.append((score, m))
             scored.sort(key=lambda x: x[0], reverse=True)
             return [m for _, m in scored[:limit]]
@@ -2135,8 +2456,20 @@ class ConsolidationStore:
                 "SELECT COUNT(*) FROM scientific_primitives"
             ).fetchone()[0]
             mech_total = conn.execute(
-                "SELECT COUNT(*) FROM formal_mechanisms"
+                "SELECT COUNT(*) FROM formal_mechanisms WHERE lifecycle_state NOT IN ('rejected', 'superseded')"
             ).fetchone()[0]
+            mech_by_origin = {
+                r["origin_type"]: int(r["cnt"])
+                for r in conn.execute(
+                    "SELECT coalesce(origin_type, 'manually_seeded') AS origin_type, COUNT(*) AS cnt FROM formal_mechanisms GROUP BY origin_type"
+                ).fetchall()
+            }
+            mech_by_lifecycle = {
+                r["lifecycle_state"]: int(r["cnt"])
+                for r in conn.execute(
+                    "SELECT coalesce(lifecycle_state, 'current') AS lifecycle_state, COUNT(*) AS cnt FROM formal_mechanisms GROUP BY lifecycle_state"
+                ).fetchall()
+            }
             expr_total = conn.execute(
                 "SELECT COUNT(*) FROM math_expressions"
             ).fetchone()[0]
@@ -2163,6 +2496,58 @@ class ConsolidationStore:
                 f"SELECT COUNT(*) FROM scientific_relationships WHERE rel_type IN ({placeholders}) AND creation_method NOT IN ('symbolically_verified', 'computationally_tested', 'human_reviewed')",
                 eq_types,
             ).fetchone()[0]
+
+            # Section 14 & 15 accounting: assignments, negative constraints, revisions, dependencies, claims, conflicts, audits, anomalies
+            asgn_superseded = conn.execute(
+                "SELECT COUNT(*) FROM concept_assignments WHERE reversible_active = 0"
+            ).fetchone()[0]
+            asgn_confirmed = conn.execute(
+                "SELECT COUNT(*) FROM concept_assignments WHERE reversible_active = 1 AND verification_status = 'verified'"
+            ).fetchone()[0]
+            asgn_provisional = max(0, int(asgn_active) - int(asgn_confirmed))
+            neg_constraints = conn.execute(
+                "SELECT COUNT(*) FROM identity_constraints WHERE active = 1"
+            ).fetchone()[0]
+            revisions_total = conn.execute(
+                "SELECT COUNT(*) FROM revision_history"
+            ).fetchone()[0]
+            clusters_repaired = conn.execute(
+                "SELECT COUNT(*) FROM revision_history WHERE action IN ('split_and_repair', 'split_contaminated_cluster')"
+            ).fetchone()[0]
+            deps_stale = conn.execute(
+                "SELECT COUNT(*) FROM dependency_links WHERE status = 'stale'"
+            ).fetchone()[0]
+            deps_revalidated = conn.execute(
+                "SELECT COUNT(*) FROM dependency_links WHERE status = 'revalidated'"
+            ).fetchone()[0]
+            pending_audits = conn.execute(
+                "SELECT COUNT(*) FROM audit_queue WHERE status = 'pending'"
+            ).fetchone()[0]
+            anomalies_by_disp = {
+                r["disposition"]: int(r["cnt"])
+                for r in conn.execute(
+                    "SELECT disposition, COUNT(*) AS cnt FROM anomaly_reports GROUP BY disposition"
+                ).fetchall()
+            }
+            claims_total = conn.execute(
+                "SELECT COUNT(*) FROM scientific_claims WHERE lifecycle_state NOT IN ('rejected', 'superseded')"
+            ).fetchone()[0]
+            c_types = tuple(sorted(CONFLICT_REL_TYPES))
+            c_ph = ",".join("?" for _ in c_types)
+            conflicts_by_type = {
+                r["rel_type"]: int(r["cnt"])
+                for r in conn.execute(
+                    f"SELECT rel_type, COUNT(*) AS cnt FROM scientific_relationships WHERE rel_type IN ({c_ph}) GROUP BY rel_type",
+                    c_types,
+                ).fetchall()
+            }
+            conflicts_verified = conn.execute(
+                f"SELECT COUNT(*) FROM scientific_relationships WHERE rel_type IN ({c_ph}) AND creation_method IN ('symbolically_verified', 'computationally_tested', 'human_reviewed')",
+                c_types,
+            ).fetchone()[0]
+            conflicts_total = sum(conflicts_by_type.values())
+            conflicts_candidates = max(0, conflicts_total - int(conflicts_verified))
+
             epist_total = conn.execute(
                 "SELECT COUNT(*) FROM epistemic_classifications"
             ).fetchone()[0]
@@ -2210,11 +2595,17 @@ class ConsolidationStore:
                     "ambiguous_terms_with_multiple_senses": int(ambiguous_terms),
                     "concept_senses": int(senses_total),
                     "active_assignments": int(asgn_active),
+                    "confirmed_assignments": int(asgn_confirmed),
+                    "provisional_assignments": int(asgn_provisional),
+                    "superseded_assignments": int(asgn_superseded),
                     "candidate_duplicate_concepts": int(asgn_candidates),
+                    "negative_identity_constraints": int(neg_constraints),
                 },
                 "mechanisms": {
                     "scientific_primitives": int(prim_total),
                     "formal_mechanisms": int(mech_total),
+                    "by_origin": mech_by_origin,
+                    "by_lifecycle": mech_by_lifecycle,
                     "math_expressions_total": int(expr_total),
                     "math_expressions_parsed": int(expr_parsed),
                 },
@@ -2222,6 +2613,23 @@ class ConsolidationStore:
                     "total_derived_relationships": int(rel_total),
                     "verified_equivalences": int(eq_verified),
                     "candidate_equivalences": int(eq_candidate),
+                },
+                "claims_and_conflicts": {
+                    "total_claims": int(claims_total),
+                    "total_conflict_edges": int(conflicts_total),
+                    "conflict_candidates": int(conflicts_candidates),
+                    "verified_conflicts": int(conflicts_verified),
+                    "by_conflict_type": conflicts_by_type,
+                },
+                "integrity": {
+                    "negative_identity_constraints": int(neg_constraints),
+                    "clusters_repaired": int(clusters_repaired),
+                    "revisions_total": int(revisions_total),
+                    "dependencies_stale": int(deps_stale),
+                    "dependencies_revalidated": int(deps_revalidated),
+                    "pending_audits": int(pending_audits),
+                    "anomalies_total": sum(anomalies_by_disp.values()),
+                    "anomalies_by_disposition": anomalies_by_disp,
                 },
                 "epistemics": {
                     "classified_entities": int(epist_total),
@@ -2302,5 +2710,648 @@ class ConsolidationStore:
                 "ambiguous_terms": amb_terms,
                 "equivalences": [self._hydrate_relationship(r) for r in eq_rows],
             }
+        finally:
+            conn.close()
+
+    # ── Negative Identity Constraints (Section 3) ────────────────────────────
+
+    def add_identity_constraint(
+        self,
+        *,
+        constraint_type: str,
+        entity_a_key: str,
+        entity_b_key: str,
+        entity_a_label: str = "",
+        entity_b_label: str = "",
+        shared_acronym: str = "",
+        rationale: str = "",
+        evidence: list[str] | None = None,
+    ) -> str:
+        ctype = constraint_type.upper()
+        if ctype not in NEGATIVE_CONSTRAINT_TYPES:
+            raise ValueError(f"Unsupported negative constraint type: {ctype}")
+        ka, kb = sorted([entity_a_key.strip().lower(), entity_b_key.strip().lower()])
+        if ka == kb:
+            return ""
+        cid = stable_id("neg", f"{ctype}::{ka}::{kb}")
+        ts = now_iso()
+        conn = self._connect()
+        try:
+            conn.execute(
+                """
+                INSERT INTO identity_constraints (
+                    constraint_id, constraint_type, entity_a_key, entity_b_key,
+                    entity_a_label, entity_b_label, shared_acronym, rationale,
+                    evidence_json, active, version, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+                ON CONFLICT(constraint_id) DO UPDATE SET
+                    active = 1,
+                    shared_acronym = COALESCE(NULLIF(excluded.shared_acronym, ''), identity_constraints.shared_acronym),
+                    rationale = COALESCE(NULLIF(excluded.rationale, ''), identity_constraints.rationale),
+                    evidence_json = excluded.evidence_json,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    cid,
+                    ctype,
+                    ka,
+                    kb,
+                    entity_a_label or ka,
+                    entity_b_label or kb,
+                    shared_acronym.upper(),
+                    rationale,
+                    json.dumps(evidence or [], ensure_ascii=False),
+                    ALGO_VERSION,
+                    ts,
+                    ts,
+                ),
+            )
+            conn.commit()
+            return cid
+        finally:
+            conn.close()
+
+    def has_negative_constraint(
+        self, key_a: str, key_b: str
+    ) -> dict[str, Any] | None:
+        if not self.available() or not key_a or not key_b:
+            return None
+        ka, kb = sorted([key_a.strip().lower(), key_b.strip().lower()])
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                """
+                SELECT * FROM identity_constraints
+                WHERE active = 1 AND entity_a_key = ? AND entity_b_key = ?
+                LIMIT 1
+                """,
+                (ka, kb),
+            ).fetchone()
+            return dict(row) if row else None
+        except sqlite3.OperationalError:
+            return None
+        finally:
+            conn.close()
+
+    def deactivate_identity_constraint(self, constraint_id: str) -> bool:
+        conn = self._connect()
+        try:
+            cur = conn.execute(
+                "UPDATE identity_constraints SET active = 0, updated_at = ? WHERE constraint_id = ?",
+                (now_iso(), constraint_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+        finally:
+            conn.close()
+
+    def list_identity_constraints(
+        self,
+        *,
+        term: str | None = None,
+        active_only: bool = True,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        if not self.available():
+            return []
+        conn = self._connect()
+        try:
+            clauses = []
+            params: list[Any] = []
+            if active_only:
+                clauses.append("active = 1")
+            if term and term.strip():
+                tl = term.strip().lower()
+                like = f"%{tl}%"
+                clauses.append(
+                    "(entity_a_key LIKE ? OR entity_b_key LIKE ? OR lower(shared_acronym) = ? "
+                    "OR lower(entity_a_label) LIKE ? OR lower(entity_b_label) LIKE ?)"
+                )
+                params.extend([like, like, tl, like, like])
+            where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+            params.append(limit)
+            rows = conn.execute(
+                f"SELECT * FROM identity_constraints {where} ORDER BY updated_at DESC LIMIT ?",
+                params,
+            ).fetchall()
+            return [dict(r) for r in rows]
+        except sqlite3.OperationalError:
+            return []
+        finally:
+            conn.close()
+
+    # ── Revisions & Dependency Tracking (Sections 4 & 5) ─────────────────────
+
+    def record_revision(
+        self,
+        *,
+        target_type: str,
+        target_id: str,
+        action: str,
+        superseded_by_id: str = "",
+        prior_snapshot: dict[str, Any] | None = None,
+        new_snapshot: dict[str, Any] | None = None,
+        rationale: str = "",
+    ) -> str:
+        ts = now_iso()
+        rid = stable_id("rev", f"{target_type}:{target_id}:{action}:{ts}:{time.time_ns()}")
+        conn = self._connect()
+        try:
+            conn.execute(
+                """
+                INSERT INTO revision_history (
+                    revision_id, target_type, target_id, action, superseded_by_id,
+                    prior_snapshot_json, new_snapshot_json, rationale, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    rid,
+                    target_type,
+                    target_id,
+                    action,
+                    superseded_by_id,
+                    json.dumps(prior_snapshot or {}, ensure_ascii=False),
+                    json.dumps(new_snapshot or {}, ensure_ascii=False),
+                    rationale,
+                    ts,
+                ),
+            )
+            conn.commit()
+            return rid
+        finally:
+            conn.close()
+
+    def add_dependency(
+        self,
+        upstream_type: str,
+        upstream_id: str,
+        downstream_type: str,
+        downstream_id: str,
+        *,
+        status: str = "current",
+    ) -> str:
+        did = stable_id(
+            "dep", f"{upstream_type}:{upstream_id}->{downstream_type}:{downstream_id}"
+        )
+        conn = self._connect()
+        try:
+            conn.execute(
+                """
+                INSERT INTO dependency_links (
+                    dep_id, upstream_type, upstream_id, downstream_type, downstream_id,
+                    status, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(dep_id) DO UPDATE SET
+                    status = excluded.status,
+                    updated_at = excluded.updated_at
+                """,
+                (did, upstream_type, upstream_id, downstream_type, downstream_id, status, now_iso()),
+            )
+            conn.commit()
+            return did
+        finally:
+            conn.close()
+
+    def invalidate_dependents(
+        self, upstream_type: str, upstream_id: str, *, reason: str = ""
+    ) -> list[dict[str, str]]:
+        """Mark all downstream derived records as `stale` and bump watermark to invalidate PGIS caches."""
+        ts = now_iso()
+        conn = self._connect()
+        affected: list[dict[str, str]] = []
+        try:
+            rows = conn.execute(
+                """
+                SELECT dep_id, downstream_type, downstream_id FROM dependency_links
+                WHERE upstream_type = ? AND upstream_id = ?
+                """,
+                (upstream_type, upstream_id),
+            ).fetchall()
+            # Also find FormalMechanisms directly referencing this canonical_concept_id
+            if upstream_type == "CanonicalConcept":
+                m_rows = conn.execute(
+                    "SELECT mechanism_id FROM formal_mechanisms WHERE canonical_concept_id = ?",
+                    (upstream_id,),
+                ).fetchall()
+                existing_pairs = {(r["downstream_type"], r["downstream_id"]) for r in rows}
+                for mr in m_rows:
+                    if ("FormalMechanism", mr["mechanism_id"]) not in existing_pairs:
+                        did = stable_id("dep", f"CanonicalConcept:{upstream_id}->FormalMechanism:{mr['mechanism_id']}")
+                        conn.execute(
+                            """
+                            INSERT OR IGNORE INTO dependency_links
+                            (dep_id, upstream_type, upstream_id, downstream_type, downstream_id, status, updated_at)
+                            VALUES (?, 'CanonicalConcept', ?, 'FormalMechanism', ?, 'stale', ?)
+                            """,
+                            (did, upstream_id, mr["mechanism_id"], ts),
+                        )
+                        affected.append({"type": "FormalMechanism", "id": mr["mechanism_id"]})
+
+            for r in rows:
+                dtype, did_val = r["downstream_type"], r["downstream_id"]
+                conn.execute(
+                    "UPDATE dependency_links SET status = 'stale', updated_at = ? WHERE dep_id = ?",
+                    (ts, r["dep_id"]),
+                )
+                affected.append({"type": dtype, "id": did_val})
+
+            # Propagate staleness to downstream tables (never keep serving invalidated items as verified!)
+            for item in affected:
+                if item["type"] == "FormalMechanism":
+                    conn.execute(
+                        "UPDATE formal_mechanisms SET lifecycle_state = 'stale', updated_at = ? WHERE mechanism_id = ?",
+                        (ts, item["id"]),
+                    )
+                    # Also mark relationships attached to this mechanism as stale
+                    conn.execute(
+                        """
+                        UPDATE scientific_relationships
+                        SET lifecycle_state = 'stale', updated_at = ?
+                        WHERE (source_id = ? OR target_id = ?) AND lifecycle_state = 'current'
+                        """,
+                        (ts, item["id"], item["id"]),
+                    )
+                elif item["type"] == "ScientificRelationship":
+                    conn.execute(
+                        "UPDATE scientific_relationships SET lifecycle_state = 'stale', updated_at = ? WHERE rel_id = ?",
+                        (ts, item["id"]),
+                    )
+                elif item["type"] == "CanonicalConcept":
+                    conn.execute(
+                        "UPDATE canonical_concepts SET lifecycle_state = 'stale', updated_at = ? WHERE canonical_id = ?",
+                        (ts, item["id"]),
+                    )
+
+            # Bump consolidation checkpoint timestamp so PGIS freshness watermark invalidates cached packets!
+            conn.execute(
+                "UPDATE consolidation_control SET last_checkpoint_at = ?, updated_at = ? WHERE id = 1",
+                (ts, ts),
+            )
+            conn.commit()
+            return affected
+        finally:
+            conn.close()
+
+    def mark_dependency_revalidated(self, downstream_type: str, downstream_id: str) -> None:
+        ts = now_iso()
+        conn = self._connect()
+        try:
+            conn.execute(
+                "UPDATE dependency_links SET status = 'revalidated', updated_at = ? WHERE downstream_type = ? AND downstream_id = ?",
+                (ts, downstream_type, downstream_id),
+            )
+            if downstream_type == "FormalMechanism":
+                conn.execute(
+                    "UPDATE formal_mechanisms SET lifecycle_state = 'current', updated_at = ? WHERE mechanism_id = ?",
+                    (ts, downstream_id),
+                )
+            elif downstream_type == "ScientificRelationship":
+                conn.execute(
+                    "UPDATE scientific_relationships SET lifecycle_state = 'current', updated_at = ? WHERE rel_id = ?",
+                    (ts, downstream_id),
+                )
+            elif downstream_type == "CanonicalConcept":
+                conn.execute(
+                    "UPDATE canonical_concepts SET lifecycle_state = 'current', updated_at = ? WHERE canonical_id = ?",
+                    (ts, downstream_id),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+
+    # ── Structured Scientific Claims (Section 10) ────────────────────────────
+
+    def upsert_claim(self, claim: dict[str, Any]) -> str:
+        cid = claim.get("claim_id") or stable_id(
+            "clm",
+            f"{claim['paper_hash']}::{claim['subject']}::{claim['predicate']}::{claim.get('object_outcome', '')[:80]}",
+        )
+        ts = now_iso()
+        conn = self._connect()
+        try:
+            conn.execute(
+                """
+                INSERT INTO scientific_claims (
+                    claim_id, paper_hash, paper_name, subject, predicate,
+                    object_outcome, quantitative_value, units, environment_or_population,
+                    assumptions_json, applicability_conditions, comparator, methodology,
+                    math_spec_json, source_passage, epistemic_class, verification_status,
+                    lifecycle_state, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(claim_id) DO UPDATE SET
+                    object_outcome = excluded.object_outcome,
+                    quantitative_value = COALESCE(NULLIF(excluded.quantitative_value, ''), scientific_claims.quantitative_value),
+                    units = COALESCE(NULLIF(excluded.units, ''), scientific_claims.units),
+                    environment_or_population = COALESCE(NULLIF(excluded.environment_or_population, ''), scientific_claims.environment_or_population),
+                    assumptions_json = excluded.assumptions_json,
+                    applicability_conditions = excluded.applicability_conditions,
+                    comparator = COALESCE(NULLIF(excluded.comparator, ''), scientific_claims.comparator),
+                    methodology = COALESCE(NULLIF(excluded.methodology, ''), scientific_claims.methodology),
+                    math_spec_json = excluded.math_spec_json,
+                    source_passage = COALESCE(NULLIF(excluded.source_passage, ''), scientific_claims.source_passage),
+                    epistemic_class = excluded.epistemic_class,
+                    verification_status = excluded.verification_status,
+                    lifecycle_state = excluded.lifecycle_state,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    cid,
+                    claim["paper_hash"],
+                    claim.get("paper_name", ""),
+                    claim["subject"],
+                    claim["predicate"],
+                    claim.get("object_outcome", ""),
+                    claim.get("quantitative_value", ""),
+                    claim.get("units", ""),
+                    claim.get("environment_or_population", ""),
+                    json.dumps(claim.get("assumptions") or [], ensure_ascii=False),
+                    json.dumps(claim.get("applicability_conditions") or [], ensure_ascii=False),
+                    claim.get("comparator", ""),
+                    claim.get("methodology", ""),
+                    json.dumps(claim.get("math_spec") or {}, ensure_ascii=False),
+                    claim.get("source_passage", ""),
+                    claim.get("epistemic_class", "extracted_proposition"),
+                    claim.get("verification_status", "candidate_available"),
+                    claim.get("lifecycle_state", "provisional"),
+                    ts,
+                    ts,
+                ),
+            )
+            conn.commit()
+            return cid
+        finally:
+            conn.close()
+
+    def search_claims(self, query: str, limit: int = 15) -> list[dict[str, Any]]:
+        if not self.available():
+            return []
+        q = (query or "").strip().lower()
+        like = f"%{q}%"
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT * FROM scientific_claims
+                WHERE lifecycle_state NOT IN ('rejected', 'superseded')
+                  AND (lower(subject) LIKE ? OR lower(object_outcome) LIKE ? OR lower(source_passage) LIKE ?)
+                ORDER BY updated_at DESC LIMIT ?
+                """,
+                (like, like, like, limit),
+            ).fetchall()
+            return [
+                {
+                    "claim_id": r["claim_id"],
+                    "paper_hash": r["paper_hash"],
+                    "paper_name": r["paper_name"],
+                    "subject": r["subject"],
+                    "predicate": r["predicate"],
+                    "object_outcome": r["object_outcome"],
+                    "quantitative_value": r["quantitative_value"],
+                    "units": r["units"],
+                    "environment_or_population": r["environment_or_population"],
+                    "assumptions": _jloads(r["assumptions_json"], []),
+                    "applicability_conditions": _jloads(r["applicability_conditions"], []),
+                    "comparator": r["comparator"],
+                    "methodology": r["methodology"],
+                    "math_spec": _jloads(r["math_spec_json"], {}),
+                    "source_passage": r["source_passage"],
+                    "epistemic_class": r["epistemic_class"],
+                    "verification_status": r["verification_status"],
+                    "lifecycle_state": r["lifecycle_state"],
+                }
+                for r in rows
+            ]
+        except sqlite3.OperationalError:
+            return []
+        finally:
+            conn.close()
+
+    # ── Integrity Audit Queue (Section 12) ───────────────────────────────────
+
+    def enqueue_audit(
+        self,
+        *,
+        priority: int,
+        audit_category: str,
+        target_type: str,
+        target_id: str,
+        summary: str,
+        details: dict[str, Any] | None = None,
+    ) -> str:
+        aid = stable_id("aud", f"{audit_category}::{target_type}::{target_id}")
+        ts = now_iso()
+        conn = self._connect()
+        try:
+            conn.execute(
+                """
+                INSERT INTO audit_queue (
+                    audit_id, priority, audit_category, target_type, target_id,
+                    summary, details_json, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                ON CONFLICT(audit_id) DO UPDATE SET
+                    priority = MIN(audit_queue.priority, excluded.priority),
+                    summary = excluded.summary,
+                    details_json = excluded.details_json,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    aid,
+                    int(priority),
+                    audit_category,
+                    target_type,
+                    target_id,
+                    summary,
+                    json.dumps(details or {}, ensure_ascii=False),
+                    ts,
+                    ts,
+                ),
+            )
+            conn.commit()
+            return aid
+        finally:
+            conn.close()
+
+    def pop_pending_audits(self, limit: int = 10) -> list[dict[str, Any]]:
+        if not self.available():
+            return []
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT * FROM audit_queue
+                WHERE status = 'pending'
+                ORDER BY priority ASC, created_at ASC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["details"] = _jloads(d.pop("details_json", "{}"), {})
+                out.append(d)
+            return out
+        except sqlite3.OperationalError:
+            return []
+        finally:
+            conn.close()
+
+    def complete_audit(self, audit_id: str, *, status: str, resolution_notes: str = "") -> None:
+        conn = self._connect()
+        try:
+            conn.execute(
+                "UPDATE audit_queue SET status = ?, resolution_notes = ?, updated_at = ? WHERE audit_id = ?",
+                (status, resolution_notes, now_iso(), audit_id),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    # ── Controlled Anomaly Feedback Intake (Section 13) ──────────────────────
+
+    def submit_anomaly_report(
+        self,
+        *,
+        query_text: str,
+        tool_used: str,
+        anomaly_type: str,
+        explanation: str,
+        entity_ids: list[str] | None = None,
+        supporting_evidence: str = "",
+        corpus_watermark: str = "",
+        reporter_id: str = "agent",
+        max_per_hour: int = 60,
+    ) -> dict[str, Any]:
+        """Validate, deduplicate, rate-limit, and enqueue an untrusted agent anomaly lead.
+
+        NEVER modifies scientific entities directly — strictly enqueues for controlled audit!
+        """
+        ts = now_iso()
+        ents = sorted(str(e).strip() for e in (entity_ids or []) if str(e).strip())
+        fp_src = f"{anomaly_type.lower()}::{tool_used.lower()}::{'|'.join(ents)}::{query_text.strip().lower()[:120]}"
+        fp = hashlib.sha256(fp_src.encode("utf-8")).hexdigest()[:20]
+        rid = f"anom_{fp[:14]}"
+
+        conn = self._connect()
+        try:
+            # Rate limit check (per reporter over last hour)
+            hour_ago = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - 3600))
+            recent_cnt = conn.execute(
+                "SELECT COUNT(*) FROM anomaly_reports WHERE reporter_id = ? AND created_at >= ?",
+                (reporter_id, hour_ago),
+            ).fetchone()[0]
+            if int(recent_cnt) >= max_per_hour:
+                return {
+                    "accepted": False,
+                    "disposition": "rate_limited",
+                    "error": f"Rate limit exceeded ({max_per_hour} anomaly reports/hour).",
+                }
+
+            existing = conn.execute(
+                "SELECT report_id, disposition FROM anomaly_reports WHERE fingerprint = ?",
+                (fp,),
+            ).fetchone()
+            if existing:
+                return {
+                    "accepted": True,
+                    "duplicate": True,
+                    "report_id": existing["report_id"],
+                    "disposition": "duplicate",
+                    "existing_disposition": existing["disposition"],
+                }
+
+            conn.execute(
+                """
+                INSERT INTO anomaly_reports (
+                    report_id, fingerprint, reporter_id, query_text, tool_used,
+                    corpus_watermark, entity_ids_json, anomaly_type, explanation,
+                    supporting_evidence, disposition, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_investigation', ?, ?)
+                """,
+                (
+                    rid,
+                    fp,
+                    reporter_id[:64],
+                    query_text[:500],
+                    tool_used[:64],
+                    corpus_watermark[:120],
+                    json.dumps(ents[:20], ensure_ascii=False),
+                    anomaly_type[:64],
+                    explanation[:1500],
+                    supporting_evidence[:1500],
+                    ts,
+                    ts,
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        # Enqueue into the consolidator's controlled integrity audit queue
+        target_id = ents[0] if ents else rid
+        self.enqueue_audit(
+            priority=2,
+            audit_category="agent_reported_anomaly",
+            target_type="AnomalyReport",
+            target_id=rid,
+            summary=f"[{anomaly_type}] {explanation[:140]}",
+            details={
+                "report_id": rid,
+                "entity_ids": ents,
+                "query_text": query_text,
+                "tool_used": tool_used,
+                "anomaly_type": anomaly_type,
+                "target_hint": target_id,
+            },
+        )
+        return {
+            "accepted": True,
+            "duplicate": False,
+            "report_id": rid,
+            "disposition": "pending_investigation",
+            "note": "Recorded as untrusted audit lead; external agents do not modify scientific knowledge directly.",
+        }
+
+    def update_anomaly_disposition(
+        self, report_id: str, disposition: str, notes: str = ""
+    ) -> bool:
+        if disposition not in ANOMALY_DISPOSITIONS:
+            raise ValueError(f"Invalid anomaly disposition: {disposition}")
+        conn = self._connect()
+        try:
+            cur = conn.execute(
+                "UPDATE anomaly_reports SET disposition = ?, disposition_notes = ?, updated_at = ? WHERE report_id = ?",
+                (disposition, notes[:1000], now_iso(), report_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+        finally:
+            conn.close()
+
+    def list_anomaly_reports(
+        self, *, disposition: str | None = None, limit: int = 30
+    ) -> list[dict[str, Any]]:
+        if not self.available():
+            return []
+        conn = self._connect()
+        try:
+            if disposition:
+                rows = conn.execute(
+                    "SELECT * FROM anomaly_reports WHERE disposition = ? ORDER BY created_at DESC LIMIT ?",
+                    (disposition, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM anomaly_reports ORDER BY created_at DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["entity_ids"] = _jloads(d.pop("entity_ids_json", "[]"), [])
+                out.append(d)
+            return out
+        except sqlite3.OperationalError:
+            return []
         finally:
             conn.close()

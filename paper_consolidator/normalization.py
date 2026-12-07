@@ -13,6 +13,16 @@ from __future__ import annotations
 import re
 import unicodedata
 
+# Mathematical symbol names that appear in parentheses as variable notation (NOT acronyms!)
+MATH_SYMBOL_NAMES: frozenset[str] = frozenset(
+    {
+        "alpha", "beta", "gamma", "delta", "epsilon", "varepsilon", "zeta", "eta",
+        "theta", "vartheta", "iota", "kappa", "lambda", "mu", "nu", "xi", "omicron",
+        "pi", "rho", "varrho", "sigma", "varsigma", "tau", "upsilon", "phi", "varphi",
+        "chi", "psi", "omega", "nabla", "partial", "infty", "eps", "lam", "var",
+    }
+)
+
 # Meaningful short scientific/mathematical acronyms & operators to preserve
 SHORT_SCIENTIFIC_WHITELIST: frozenset[str] = frozenset(
     {
@@ -364,18 +374,92 @@ def strip_latex_decorations(name: str) -> str:
 
 
 def extract_base_and_acronym(name: str) -> tuple[str, str | None]:
-    """Split 'Binarized Neural Network (BNN)' -> ('Binarized Neural Network', 'BNN')."""
+    """Split 'Binarized Neural Network (BNN)' -> ('Binarized Neural Network', 'BNN').
+
+    Never treats Greek letter names or mathematical variable symbols like (beta),
+    (Phi), (theta), (rho), (kappa), (x_t) as scientific acronyms.
+    """
     cleaned = strip_latex_decorations(name)
     m = _PARENS_ACRONYM_RE.match(cleaned)
     if m:
         base = m.group("base").strip()
         acr = m.group("acr").strip()
-        # Only accept if base has at least 2 words or >= 5 chars and acr looks acronym-like
-        if len(base) >= 4 and (
-            acr.isupper() or any(ch.isupper() for ch in acr) or len(acr) <= 6
+        acr_low = acr.lower()
+        # Reject Greek/math variable symbols in parentheses (strip them from base, return None acronym)
+        if acr_low in MATH_SYMBOL_NAMES or re.match(r"^[a-zA-Z]_[a-zA-Z0-9]+$", acr):
+            return base, None
+        # Only accept true acronyms: at least 2 chars, predominantly uppercase or alphanumeric abbreviation,
+        # and not a single lowercase word or variable symbol
+        if (
+            len(base) >= 4
+            and len(acr) >= 2
+            and not acr.islower()
+            and sum(1 for ch in acr if ch.isupper()) >= 2
         ):
             return base, acr
     return cleaned, None
+
+
+def are_expanded_names_compatible(name_a: str, name_b: str) -> tuple[bool, float, str]:
+    """Conservative scientific compatibility check between two expanded concept names.
+
+    Returns (compatible, similarity, reason).
+    - Accepts exact normalized match (e.g. 'Binarized Neural Network' vs 'Binarized Neural Networks')
+    - Accepts close morphological/stem variants (e.g. 'Spike Neural Network' vs 'Spiking Neural Network',
+      'Binarized Neural Network' vs 'Binary Neural Network')
+    - Strictly REJECTS unrelated expansions sharing an acronym ('Reinforcement Learning' vs
+      'Responsiveness Level', 'Reward Model' vs 'Risk Management Action',
+      'Implicit Neural Representation' vs 'Incremental Noise Ratio') or subset specialization
+      ('Softmax Policy Mirror Ascent' vs 'Softmax Distribution').
+    """
+    key_a = normalize_concept_key(name_a)
+    key_b = normalize_concept_key(name_b)
+    if not key_a or not key_b:
+        return False, 0.0, "empty_key"
+    if key_a == key_b:
+        return True, 1.0, "normalized_exact"
+
+    toks_a = [t for t in key_a.split() if t not in _STOPWORDS]
+    toks_b = [t for t in key_b.split() if t not in _STOPWORDS]
+    if not toks_a or not toks_b:
+        return False, 0.0, "no_informative_tokens"
+
+    # Reordered exact token set (e.g. 'Implicit Neural Representation' vs 'Neural Implicit Representation')
+    if set(toks_a) == set(toks_b):
+        return True, 0.95, "token_permutation_exact"
+
+    # Morphological root matching for same-length multi-word phrases
+    # (e.g., 'spike neural network' <-> 'spiking neural network', 'binarized neural network' <-> 'binary neural network')
+    def _stem_root(tok: str) -> str:
+        for suf in ("ization", "ising", "izing", "ized", "ised", "ing", "ed", "ary", "al", "ic"):
+            if len(tok) > len(suf) + 2 and tok.endswith(suf):
+                return tok[: -len(suf)]
+        return tok
+
+    if len(toks_a) == len(toks_b) and len(toks_a) >= 2:
+        roots_a = [_stem_root(t) for t in toks_a]
+        roots_b = [_stem_root(t) for t in toks_b]
+        if roots_a == roots_b:
+            return True, 0.92, "morphological_variant"
+        # Allow minor prefix match (e.g. spik[e] vs spik[ing], binar[ized] vs binar[y]) on at most 1 token
+        # when all other tokens match identically
+        exact_pos = sum(1 for a, b in zip(toks_a, toks_b) if a == b)
+        if exact_pos == len(toks_a) - 1:
+            for a, b in zip(toks_a, toks_b):
+                if a != b:
+                    common = 0
+                    for ca, cb in zip(a, b):
+                        if ca == cb:
+                            common += 1
+                        else:
+                            break
+                    if common >= 4 and common / max(len(a), len(b)) >= 0.55:
+                        return True, 0.9, "prefix_morphological_variant"
+
+    # Compute Jaccard strictly for reporting incompatibility (never auto-merge!)
+    set_a, set_b = set(toks_a), set(toks_b)
+    jacc = len(set_a & set_b) / float(len(set_a | set_b))
+    return False, round(jacc, 3), "incompatible_expanded_names"
 
 
 def is_pure_acronym(name: str) -> bool:
