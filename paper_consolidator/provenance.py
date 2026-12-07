@@ -45,6 +45,118 @@ def compute_pdf_hash16(pdf_path: Path) -> str | None:
         return None
 
 
+def decompose_provenance_dimensions(
+    prov_record: dict[str, Any] | None,
+    *,
+    checkpoint: dict[str, Any] | None = None,
+    source_kind: str = "",
+) -> dict[str, Any]:
+    """Decompose provenance into 5 orthogonal, non-linear dimensions (Section 6).
+
+    Explicitly separates:
+    1. consolidation_processing_state
+    2. document_store_presence
+    3. original_source_availability
+    4. source_identity_verification
+    5. passage_retrieval_capability
+
+    Documents do NOT progress through a single linear provenance lifecycle.
+    """
+    # 1. Consolidation processing state
+    if checkpoint:
+        ck_stat = str(checkpoint.get("status") or "pending")
+        cons_state = (
+            "consolidated"
+            if ck_stat == "completed"
+            else ("failed" if ck_stat == "failed" else "pending")
+        )
+    elif prov_record:
+        cons_state = "audited_not_consolidated"
+    else:
+        cons_state = "not_yet_consolidated"
+
+    # 2. Document-store presence
+    if prov_record:
+        in_sql = bool(prov_record.get("in_sqlite"))
+        neo_cnt = int(prov_record.get("neo4j_node_count") or 0)
+        if in_sql and neo_cnt > 0:
+            doc_presence = "in_sqlite_and_neo4j"
+        elif in_sql:
+            doc_presence = "sqlite_present"
+        elif prov_record.get("verification_status") == "neo4j_only" or neo_cnt > 0:
+            doc_presence = "neo4j_only"
+        else:
+            doc_presence = "unindexed"
+    elif source_kind == "neo4j_only":
+        doc_presence = "neo4j_only"
+    elif source_kind == "neo4j_and_sqlite":
+        doc_presence = "in_sqlite_and_neo4j"
+    elif source_kind:
+        doc_presence = "sqlite_present"
+    else:
+        doc_presence = "unknown"
+
+    # 3. Original source availability (local PDF and/or OCR cache)
+    if prov_record:
+        has_pdf = bool(prov_record.get("verified_pdf_path")) or (
+            prov_record.get("verification_status") in ("source_verified", "source_available")
+            and bool(prov_record.get("registered_pdf_path"))
+        )
+        has_ocr = bool(prov_record.get("in_ocr_cache"))
+        if has_pdf and has_ocr:
+            orig_avail = "pdf_and_ocr_accessible"
+        elif has_pdf:
+            orig_avail = "local_pdf_accessible"
+        elif has_ocr:
+            orig_avail = "ocr_cache_only"
+        else:
+            orig_avail = "no_local_original_source"
+    else:
+        orig_avail = "unassessed"
+
+    # 4. Source identity verification (cryptographic hash verification)
+    if prov_record:
+        vstat = str(prov_record.get("verification_status") or "unknown")
+        if prov_record.get("verified_sha256_prefix") or vstat == "source_verified":
+            id_ver = "sha256_verified"
+        elif vstat == "source_mismatch":
+            id_ver = "hash_mismatch_conflict"
+        elif vstat == "source_available":
+            id_ver = "path_present_unhashed"
+        else:
+            id_ver = "unverified"
+    else:
+        id_ver = "unassessed"
+
+    # 5. Passage retrieval capability
+    if orig_avail in ("pdf_and_ocr_accessible", "local_pdf_accessible", "ocr_cache_only"):
+        passage_cap = "verbatim_pdf_or_ocr"
+    elif doc_presence in ("in_sqlite_and_neo4j", "sqlite_present"):
+        passage_cap = "extracted_sections_only"
+    elif doc_presence == "neo4j_only":
+        passage_cap = "unavailable_neo4j_only"
+    else:
+        passage_cap = "unassessed"
+
+    return {
+        "consolidation_processing_state": cons_state,
+        "document_store_presence": doc_presence,
+        "original_source_availability": orig_avail,
+        "source_identity_verification": id_ver,
+        "passage_retrieval_capability": passage_cap,
+        "legacy_summary_status": (
+            prov_record.get("verification_status")
+            if prov_record
+            else (
+                "neo4j_only"
+                if source_kind == "neo4j_only"
+                else "unverified_in_consolidation"
+            )
+        ),
+        "semantics_note": "Orthogonal provenance properties (not a single linear lifecycle).",
+    }
+
+
 class ProvenanceReconciler:
     """Reconciles source provenance across Neo4j, SQLite, OCR cache, and local PDFs."""
 

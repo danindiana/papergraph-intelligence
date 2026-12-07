@@ -16,7 +16,12 @@ from pydantic import BaseModel, Field
 
 from pgis import __version__
 from pgis.config import PGISConfig
-from pgis.mcp_server import MCPHandler, TOOL_DEFINITIONS
+from pgis.mcp_server import (
+    MCPHandler,
+    TOOL_DEFINITIONS,
+    TOOL_MANIFEST_VERSION,
+    get_version_manifest,
+)
 from pgis.retrieval import RetrievalService
 from pgis.telemetry import TelemetryStore
 
@@ -120,6 +125,22 @@ def create_app(config: PGISConfig) -> FastAPI:
             "status": "ok",
             "service": "pgis",
             "version": __version__,
+            **get_version_manifest(),
+        }
+
+    @app.get("/api/capabilities")
+    async def api_capabilities(request: Request) -> dict[str, Any]:
+        """Expose server, schema, algorithm, ranking, and tool-manifest versions plus refresh instructions."""
+        _verify_auth(request, config)
+        return {
+            "service": "pgis",
+            **get_version_manifest(),
+            "mcp_capability_refresh_procedure": [
+                "1. Verify server manifest via GET /api/capabilities or MCP initialize.",
+                "2. In Hermes Agent or remote MCP clients, reconnect the `papergraph` MCP server (e.g., restart Hermes session or run `hermes mcp reconnect papergraph` / re-invoke `tools/list`) so cached pre-upgrade 8-tool manifests are replaced by all 15 tools.",
+                "3. Verify no client-side tool allowlist filters out `resolve_concept`, `search_mechanisms`, `find_equivalences`, `get_mechanism`, `find_compositions`, `get_provenance`, or `report_anomaly`.",
+                "4. Update Hermes skill `papergraph-research` to v0.3.2+.",
+            ],
         }
 
     # ── MCP Streamable HTTP Endpoint (/mcp) ──────────────────────────────────
@@ -182,6 +203,10 @@ def create_app(config: PGISConfig) -> FastAPI:
             )
 
         ip = _client_ip(request)
+        raw_ct = (request.headers.get("x-pgis-client-tools") or "").strip()
+        declared_tools = (
+            {t.strip() for t in raw_ct.split(",") if t.strip()} if raw_ct else None
+        )
         if isinstance(body, list):
             responses = []
             sid = mcp_session_id
@@ -190,12 +215,17 @@ def create_app(config: PGISConfig) -> FastAPI:
                     continue
                 resp, sid = await anyio.to_thread.run_sync(
                     lambda m=msg, s=sid: mcp.handle_jsonrpc(
-                        m, session_id=s, client_ip=ip
+                        m,
+                        session_id=s,
+                        client_ip=ip,
+                        declared_client_tools=declared_tools,
                     )
                 )
                 if resp is not None:
                     responses.append(resp)
-            headers = {"Mcp-Session-Id": sid} if sid else {}
+            headers = {"X-PGIS-Tool-Manifest-Version": TOOL_MANIFEST_VERSION}
+            if sid:
+                headers["Mcp-Session-Id"] = sid
             if not responses:
                 return Response(status_code=202, headers=headers)
             return JSONResponse(content=responses, headers=headers)
@@ -211,9 +241,16 @@ def create_app(config: PGISConfig) -> FastAPI:
             )
 
         resp, sid = await anyio.to_thread.run_sync(
-            lambda: mcp.handle_jsonrpc(body, session_id=mcp_session_id, client_ip=ip)
+            lambda: mcp.handle_jsonrpc(
+                body,
+                session_id=mcp_session_id,
+                client_ip=ip,
+                declared_client_tools=declared_tools,
+            )
         )
-        headers = {"Mcp-Session-Id": sid} if sid else {}
+        headers = {"X-PGIS-Tool-Manifest-Version": TOOL_MANIFEST_VERSION}
+        if sid:
+            headers["Mcp-Session-Id"] = sid
         if resp is None:
             return Response(status_code=202, headers=headers)
         return JSONResponse(content=resp, headers=headers)
@@ -230,6 +267,7 @@ def create_app(config: PGISConfig) -> FastAPI:
         return {
             "service": "pgis",
             "version": __version__,
+            "versions": get_version_manifest(),
             "status": "running",
             "listening": {
                 "host": config.host,

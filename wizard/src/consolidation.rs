@@ -51,6 +51,12 @@ pub struct ConsolidationState {
     pub provenance_verified: u64,
     pub provenance_unresolved: u64,
     pub provenance_coverage_pct: f64,
+    pub prov_verbatim_capable: u64,
+    pub prov_extracted_only: u64,
+    pub prov_sha256_verified: u64,
+    pub prov_neo4j_only: u64,
+    pub ranking_version: String,
+    pub verified_math_properties: u64,
     pub negative_constraints: u64,
     pub clusters_repaired: u64,
     pub pending_audits: u64,
@@ -96,6 +102,12 @@ impl Default for ConsolidationState {
             provenance_verified: 0,
             provenance_unresolved: 0,
             provenance_coverage_pct: 0.0,
+            prov_verbatim_capable: 0,
+            prov_extracted_only: 0,
+            prov_sha256_verified: 0,
+            prov_neo4j_only: 0,
+            ranking_version: "fundamentality_v2.1".into(),
+            verified_math_properties: 0,
             negative_constraints: 0,
             clusters_repaired: 0,
             pending_audits: 0,
@@ -194,6 +206,10 @@ pub fn probe_consolidation(cons: &mut ConsolidationState) {
                 let m = &c["mechanisms"];
                 cons.formal_mechanisms = m["formal_mechanisms"].as_u64().unwrap_or(0);
                 cons.scientific_primitives = m["scientific_primitives"].as_u64().unwrap_or(0);
+                cons.ranking_version = m["current_ranking_version"]
+                    .as_str()
+                    .unwrap_or("fundamentality_v2.1")
+                    .into();
 
                 let r = &c["relationships"];
                 cons.verified_equivalences = r["verified_equivalences"].as_u64().unwrap_or(0);
@@ -203,6 +219,11 @@ pub fn probe_consolidation(cons: &mut ConsolidationState) {
                 cons.provenance_verified = pr["source_verified_or_available"].as_u64().unwrap_or(0);
                 cons.provenance_unresolved = pr["unresolved_provenance"].as_u64().unwrap_or(0);
                 cons.provenance_coverage_pct = pr["coverage_pct"].as_f64().unwrap_or(0.0);
+                let pdims = &pr["dimensions"];
+                cons.prov_verbatim_capable = pdims["passage_retrieval_capability"]["verbatim_pdf_or_ocr"].as_u64().unwrap_or(0);
+                cons.prov_extracted_only = pdims["passage_retrieval_capability"]["extracted_sections_only"].as_u64().unwrap_or(0);
+                cons.prov_sha256_verified = pdims["source_identity_verification"]["sha256_verified"].as_u64().unwrap_or(0);
+                cons.prov_neo4j_only = pdims["document_store_presence"]["neo4j_only"].as_u64().unwrap_or(0);
 
                 let integ = &c["integrity"];
                 cons.negative_constraints = integ["negative_identity_constraints"].as_u64().unwrap_or(0);
@@ -213,6 +234,7 @@ pub fn probe_consolidation(cons: &mut ConsolidationState) {
                 let cc_clm = &c["claims_and_conflicts"];
                 cons.claims_total = cc_clm["total_claims"].as_u64().unwrap_or(0);
                 cons.conflict_candidates = cc_clm["conflict_candidates"].as_u64().unwrap_or(0);
+                cons.verified_math_properties = cc_clm["verified_mathematical_properties"].as_u64().unwrap_or(0);
 
                 cons.recent_activity = c["recent_activity"]
                     .as_array()
@@ -594,7 +616,7 @@ pub fn draw_consolidation(f: &mut Frame, app: &App, area: Rect) {
         Line::from(vec![
             Span::styled("  Formal Mechanisms:  ", Style::default().fg(NEON_YELLOW)),
             Span::styled(format!("{}", cons.formal_mechanisms), Style::default().fg(NEON_CYAN)),
-            Span::raw(format!("  (seed primitives: {})", cons.scientific_primitives)),
+            Span::raw(format!("  (primitives: {} · {})", cons.scientific_primitives, cons.ranking_version)),
         ]),
         Line::from(vec![
             Span::styled("  Equivalences:       ", Style::default().fg(NEON_YELLOW)),
@@ -602,9 +624,12 @@ pub fn draw_consolidation(f: &mut Frame, app: &App, area: Rect) {
             Span::raw(format!(" · {} candidate/analogy", cons.candidate_equivalences)),
         ]),
         Line::from(vec![
-            Span::styled("  Source Provenance:  ", Style::default().fg(NEON_YELLOW)),
-            Span::styled(format!("{:.1}% verified/avail", cons.provenance_coverage_pct), Style::default().fg(NEON_CYAN)),
-            Span::raw(format!(" ({} ok · {} unresolved)", cons.provenance_verified, cons.provenance_unresolved)),
+            Span::styled("  Provenance (ortho): ", Style::default().fg(NEON_YELLOW)),
+            Span::styled(format!("{} verbatim", cons.prov_verbatim_capable), Style::default().fg(NEON_CYAN)),
+            Span::raw(format!(
+                " · {} extr-only · {} sha256 · {} neo4j-only",
+                cons.prov_extracted_only, cons.prov_sha256_verified, cons.prov_neo4j_only
+            )),
         ]),
         Line::from(vec![
             Span::styled("  Integrity & Audits: ", Style::default().fg(NEON_YELLOW)),
@@ -617,7 +642,10 @@ pub fn draw_consolidation(f: &mut Frame, app: &App, area: Rect) {
         Line::from(vec![
             Span::styled("  Claims / Conflicts: ", Style::default().fg(NEON_YELLOW)),
             Span::styled(format!("{} claims", cons.claims_total), Style::default().fg(NEON_CYAN)),
-            Span::raw(format!(" · {} G4 conflict/limit candidates", cons.conflict_candidates)),
+            Span::raw(format!(
+                " · {} cand · {} ver-math-prop",
+                cons.conflict_candidates, cons.verified_math_properties
+            )),
         ]),
         Line::from(Span::styled(
             "  Views: [a] Activity  [u] Unresolved Concepts  [e] Equivalences  [/] Mechanism Query",

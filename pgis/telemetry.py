@@ -42,6 +42,8 @@ class ClientSessionInfo:
     created_at: float
     last_seen: float
     requests: int = 0
+    tools_manifest_version: str = ""
+    discovered_tools: tuple[str, ...] = ()
 
 
 class TelemetryStore:
@@ -123,6 +125,31 @@ class TelemetryStore:
         with self._lock:
             self._sessions.pop(session_id, None)
 
+    def record_tools_listed(
+        self, session_id: str, manifest_version: str, tool_names: list[str]
+    ) -> None:
+        if not session_id:
+            return
+        with self._lock:
+            info = self._sessions.get(session_id)
+            if info is not None:
+                info.tools_manifest_version = manifest_version
+                info.discovered_tools = tuple(tool_names)
+                info.last_seen = time.time()
+
+    def get_session_capability(
+        self, session_id: str | None
+    ) -> tuple[str, set[str] | None]:
+        """Return (manifest_version, discovered_tool_set_or_None) for a session."""
+        if not session_id:
+            return "", None
+        with self._lock:
+            info = self._sessions.get(session_id)
+            if info is None:
+                return "", None
+            tools = set(info.discovered_tools) if info.discovered_tools else None
+            return info.tools_manifest_version, tools
+
     def snapshot(self) -> dict:
         now = time.time()
         with self._lock:
@@ -137,6 +164,8 @@ class TelemetryStore:
                     "client_ip": info.client_ip,
                     "requests": info.requests,
                     "idle_seconds": round(now - info.last_seen, 1),
+                    "tools_manifest_version": info.tools_manifest_version or "unlisted",
+                    "discovered_tools_count": len(info.discovered_tools),
                 }
                 for info in self._sessions.values()
                 if now - info.last_seen <= 3600

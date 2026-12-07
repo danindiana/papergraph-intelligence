@@ -9,6 +9,8 @@ import threading
 import time
 from typing import Any
 
+from paper_consolidator import FUNDAMENTALITY_RANKING_VERSION
+from paper_consolidator.provenance import decompose_provenance_dimensions
 from pgis.config import PGISConfig, SUPPORTED_TOKEN_BUDGETS
 from pgis.consolidation_reader import ConsolidationReader
 from pgis.context_builder import build_knowledge_packet
@@ -299,6 +301,10 @@ class RetrievalService:
             compact = []
             for p in enriched:
                 prov = self.consolidation.get_provenance_record(p["paper_hash"])
+                ckpt = self.consolidation.get_checkpoint(p["paper_hash"])
+                pdims = decompose_provenance_dimensions(
+                    prov, checkpoint=ckpt, source_kind=p.get("source", "")
+                )
                 compact.append(
                     {
                         "paper_hash": p["paper_hash"],
@@ -316,15 +322,8 @@ class RetrievalService:
                         "processed_at": p.get("processed_at", ""),
                         "model_used": p.get("model_used", ""),
                         "ingestion_status": p.get("ingestion_status", "unknown"),
-                        "provenance_status": (
-                            prov.get("verification_status")
-                            if prov
-                            else (
-                                "neo4j_only"
-                                if p.get("source") == "neo4j_only"
-                                else "unverified_in_consolidation"
-                            )
-                        ),
+                        "provenance_status": pdims["legacy_summary_status"],
+                        "provenance_dimensions": pdims,
                         "graph_links_pending": p.get("graph_links_pending", False),
                         "source": p.get("source", ""),
                         "matched_signals": p.get("matched_signals", []),
@@ -364,19 +363,44 @@ class RetrievalService:
                 query, limit=limit, forensic_mode=forensic_mode
             )
             resolved = self.consolidation.resolve_concept(query)
-            # Annotate paper-local concepts with canonical mappings where available
+            # Annotate paper-local concepts with authoritative canonical mappings
+            # strictly separating assignment-level metadata from canonical concept verification state
             for it in items:
                 if it.get("entity_type") == "Concept":
                     asgns = self.consolidation.get_assignments_for_source(
                         it.get("name", "")
                     )
                     if asgns:
+                        a0 = asgns[0]
                         it["canonical_concept"] = {
-                            "canonical_id": asgns[0]["canonical_id"],
-                            "preferred_name": asgns[0]["preferred_name"],
-                            "relation_type": asgns[0]["relation_type"],
-                            "verification_status": asgns[0]["verification_status"],
+                            "canonical_id": a0["canonical_id"],
+                            "preferred_name": a0["preferred_name"],
+                            "revision_id": a0.get("revision_id", ""),
+                            "verification_status": a0["verification_status"],
+                            "lifecycle_state": a0.get("lifecycle_state", "provisional"),
+                            "is_active": a0.get("is_active", True),
+                            "supporting_papers_count": a0.get(
+                                "supporting_papers_count", 0
+                            ),
+                            "authoritative_source": "consolidation_store",
+                            "assignment": {
+                                "relation_type": a0["relation_type"],
+                                "assignment_verification_status": a0.get(
+                                    "assignment_verification_status",
+                                    a0["verification_status"],
+                                ),
+                                "confidence": a0.get("confidence", 0.0),
+                                "match_method": a0.get("match_method", ""),
+                            },
                         }
+            senses = list(resolved.get("senses", [])[:6])
+            canon_matches = list(resolved.get("canonical_matches", [])[:6])
+            # Atomically reconcile every canonical representation across this response
+            self.consolidation.reconcile_response_canonicals(
+                canonical_matches=canon_matches,
+                senses=senses,
+                concept_items=items,
+            )
             return {
                 "query": query,
                 "retrieval_mode": "forensic_raw_legacy"
@@ -384,8 +408,8 @@ class RetrievalService:
                 else "scientific_default",
                 "count": len(items),
                 "ambiguous": bool(resolved.get("ambiguous")),
-                "candidate_senses": resolved.get("senses", [])[:6],
-                "canonical_concepts": resolved.get("canonical_matches", [])[:6],
+                "candidate_senses": senses,
+                "canonical_concepts": canon_matches,
                 "concepts": items,
                 "freshness": snap["freshness"],
             }
@@ -407,9 +431,13 @@ class RetrievalService:
         relationship_types: list[str] | None = None,
         max_hub_degree: int | None = None,
         forensic_mode: bool = False,
+        client_tools: set[str] | None = None,
     ) -> tuple[dict[str, Any], bool]:
         depth = max(1, min(2, int(depth)))
         limit = max(1, min(self.config.max_results, int(limit)))
+        has_resolve_tool = (
+            True if client_tools is None else ("resolve_concept" in client_tools)
+        )
 
         def _compute() -> dict[str, Any]:
             snap = self.get_status_snapshot()
@@ -422,11 +450,17 @@ class RetrievalService:
                 max_hub_degree=max_hub_degree,
                 forensic_mode=forensic_mode,
             )
+            senses = list(resolved.get("senses", [])[:6])
+            canon_matches = list(resolved.get("canonical_matches", [])[:4])
+            self.consolidation.reconcile_response_canonicals(
+                canonical_matches=canon_matches,
+                senses=senses,
+            )
             data["disambiguation"] = {
                 "ambiguous": bool(resolved.get("ambiguous")),
                 "resolution_status": resolved.get("resolution_status"),
-                "candidate_senses": resolved.get("senses", [])[:6],
-                "canonical_matches": resolved.get("canonical_matches", [])[:4],
+                "candidate_senses": senses,
+                "canonical_matches": canon_matches,
                 "negative_identity_constraints": self.consolidation.list_identity_constraints(
                     concept, limit=6
                 ),
@@ -442,11 +476,18 @@ class RetrievalService:
                     "withheld to avoid false-positive attachments."
                 )
             if resolved.get("ambiguous"):
-                data["disambiguation_warning"] = (
-                    f"Term '{concept}' has {len(resolved.get('senses', []))} distinct scientific senses. "
-                    "Inspect `disambiguation.candidate_senses` or call `resolve_concept` with context rather "
-                    "than conflating senses."
-                )
+                if has_resolve_tool:
+                    data["disambiguation_warning"] = (
+                        f"Term '{concept}' has {len(senses)} distinct scientific senses. "
+                        "Inspect `disambiguation.candidate_senses` or call `resolve_concept` with context rather "
+                        "than conflating senses."
+                    )
+                else:
+                    data["disambiguation_warning"] = (
+                        f"Term '{concept}' has {len(senses)} distinct scientific senses. "
+                        "Inspect `disambiguation.candidate_senses` returned inline above rather than "
+                        "conflating senses (refresh MCP tools/list to expose dedicated `resolve_concept` if desired)."
+                    )
             data["freshness"] = snap["freshness"]
             return data
 
@@ -459,6 +500,7 @@ class RetrievalService:
                 "rt": relationship_types or [],
                 "h": max_hub_degree,
                 "fm": forensic_mode,
+                "hr": has_resolve_tool,
             },
             _compute,
         )
@@ -602,13 +644,19 @@ class RetrievalService:
     # ── Tool 6: find_counterevidence ─────────────────────────────────────────
 
     def find_counterevidence(
-        self, claim_or_topic: str, *, limit: int = 10
+        self,
+        claim_or_topic: str,
+        *,
+        limit: int = 10,
+        forensic_mode: bool = False,
     ) -> tuple[dict[str, Any], bool]:
         limit = max(1, min(25, int(limit)))
 
         def _compute() -> dict[str, Any]:
             snap = self.get_status_snapshot()
-            graph_papers = self.graph.search_papers(claim_or_topic, limit=limit * 2)
+            graph_papers = self.graph.search_papers(
+                claim_or_topic, limit=limit * 2, forensic_mode=forensic_mode
+            )
             papers = self._enrich_and_merge_papers(
                 graph_papers, query=claim_or_topic, limit=limit * 2
             )
@@ -650,7 +698,10 @@ class RetrievalService:
                 f"{claim_or_topic} limitation failure impossibility tradeoff bound"
             )
             tension_entities = self.graph.find_evidence_entities(
-                tension_q, limit=max(4, limit // 2), include_code=False
+                tension_q,
+                limit=max(4, limit // 2),
+                include_code=False,
+                forensic_mode=forensic_mode,
             )
             relevant_theorems = [
                 t
@@ -675,31 +726,45 @@ class RetrievalService:
                             "text": ltxt,
                         }
                     )
-            conflict_rels = self.consolidation.get_counterevidence_relationships(
-                claim_or_topic, limit=limit
+            conflict_detail = self.consolidation.get_counterevidence_relationships_detailed(
+                claim_or_topic, limit=limit, forensic_mode=forensic_mode
             )
+            direct_conflicts = conflict_detail["direct_conflicts"]
+            loosely_related = conflict_detail["loosely_related"]
             relevant_claims = self.consolidation.search_claims(
                 claim_or_topic, limit=limit
             )
             cov = snap.get("consolidation", {})
             claims_cov = cov.get("claims_and_conflicts", {})
 
-            return {
+            out: dict[str, Any] = {
                 "topic": claim_or_topic,
+                "retrieval_mode": "forensic_raw_legacy"
+                if forensic_mode
+                else "scientific_default",
                 "schema_note": (
-                    "Combines consolidated G_4 conflict/tension/applicability-limit edges, structured "
-                    "scientific claims, and FormalMechanism limitations with paper-local documented "
-                    "limitations, failure modes, assumptions, open questions, and bounds. "
-                    "Distinguishes DIFFERENT_EXPERIMENTAL_REGIME and LIMITS_APPLICABILITY_OF from "
-                    "DIRECTLY_CONTRADICTS; always inspect applicability conditions and source passages."
+                    "Combines subject-anchored G_4 conflict/applicability-limit/verified-math-property edges, "
+                    "structured scientific claims, and FormalMechanism limitations with paper-local documented "
+                    "limitations, failure modes, assumptions, open questions, and bounds. Strictly separates "
+                    "symbolically_verified_property / computationally_tested_property / author_stated_relationship "
+                    "from empirical_disagreement and abstains rather than returning unrelated lexical conflicts."
                 ),
                 "conflict_layer_status": {
                     "structured_claims_indexed": claims_cov.get("total_claims", 0),
                     "conflict_candidates_indexed": claims_cov.get("conflict_candidates", 0),
-                    "verified_conflicts_indexed": claims_cov.get("verified_conflicts", 0),
-                    "matched_conflicts_for_topic": len(conflict_rels),
+                    "verified_mathematical_properties_indexed": claims_cov.get(
+                        "verified_mathematical_properties", 0
+                    ),
+                    "verified_empirical_conflicts_indexed": claims_cov.get(
+                        "verified_empirical_conflicts", 0
+                    ),
+                    "matched_direct_conflicts_for_topic": len(direct_conflicts),
+                    "loosely_related_exploratory_count": len(loosely_related),
+                    "abstained_from_direct_g4_conflict": bool(conflict_detail["abstained"]),
                 },
-                "consolidated_conflicts_and_incompatibilities": conflict_rels,
+                "query_anchors": conflict_detail["query_anchors"],
+                "consolidated_conflicts_and_incompatibilities": direct_conflicts,
+                "loosely_related_conflicts": loosely_related,
                 "structured_scientific_claims": relevant_claims,
                 "mechanism_limitations": mech_lims[:limit],
                 "limitations_and_failure_modes": limitations[:limit],
@@ -707,9 +772,14 @@ class RetrievalService:
                 "related_bounds_and_theorems": relevant_theorems[:limit],
                 "freshness": snap["freshness"],
             }
+            if conflict_detail["abstained"]:
+                out["conflict_abstention_note"] = conflict_detail["abstention_note"]
+            return out
 
         return self._cached(
-            "find_counterevidence", {"t": claim_or_topic, "l": limit}, _compute
+            "find_counterevidence",
+            {"t": claim_or_topic, "l": limit, "fm": forensic_mode},
+            _compute,
         )
 
     # ── Tool 7: get_source_passage ───────────────────────────────────────────
@@ -918,6 +988,10 @@ class RetrievalService:
         def _compute() -> dict[str, Any]:
             snap = self.get_status_snapshot()
             res = self.consolidation.resolve_concept(term, context=context)
+            self.consolidation.reconcile_response_canonicals(
+                canonical_matches=res.get("canonical_matches") or [],
+                senses=res.get("senses") or [],
+            )
             # Also surface top G_1 concepts when consolidation has sparse matches
             if not res.get("senses") and not res.get("canonical_matches"):
                 try:
@@ -944,15 +1018,24 @@ class RetrievalService:
                 query, limit=limit, min_score=1.0
             )
             cov = snap.get("consolidation", {})
+            versions_seen = sorted({m.get("ranking_version", "unknown") for m in mechs})
+            stale_ranking = [
+                m["mechanism_id"]
+                for m in mechs
+                if m.get("ranking_version") != FUNDAMENTALITY_RANKING_VERSION
+            ]
             out: dict[str, Any] = {
                 "query": query,
                 "count": len(mechs),
+                "current_ranking_version": FUNDAMENTALITY_RANKING_VERSION,
+                "returned_ranking_versions": versions_seen,
+                "comparable_only_within_version": True,
                 "mechanisms": mechs,
                 "ranking_note": (
-                    "Mechanisms are ranked using domain-specific match + configurable fundamentality "
-                    "heuristic F(m) = w1*D + w2*C + w3*R + w4*V - w5*A (experimental retrieval heuristic, "
-                    "not scientific truth; provisional/auto-mined support is discounted at 0.25x). "
-                    "Inspect `fundamentality_breakdown`, `origin_type`, and `lifecycle_state`."
+                    f"Mechanisms are ranked using domain-specific match + configurable fundamentality "
+                    f"heuristic ({FUNDAMENTALITY_RANKING_VERSION}) F(m) = w1*D + w2*C + w3*R + w4*V - w5*A "
+                    "(experimental retrieval heuristic, NOT scientific truth; provisional/auto-mined support "
+                    "is discounted at 0.25x). Do NOT compare scores across incompatible ranking_version releases."
                 ),
                 "coverage_note": (
                     f"Consolidation layer currently holds {cov.get('mechanisms', {}).get('formal_mechanisms', 0)} "
@@ -960,6 +1043,12 @@ class RetrievalService:
                 ),
                 "freshness": snap["freshness"],
             }
+            if stale_ranking:
+                out["ranking_version_warning"] = (
+                    f"{len(stale_ranking)} mechanism(s) carry an older ranking_version; "
+                    "scores are not directly comparable until recomputed onto "
+                    f"{FUNDAMENTALITY_RANKING_VERSION}."
+                )
             if not mechs:
                 out["uncertainty_note"] = (
                     f"No FormalMechanism matched '{query}' above the specificity threshold. "
@@ -1094,10 +1183,20 @@ class RetrievalService:
                         prov = self.consolidation.get_provenance_record(ph)
                     if not ckpt:
                         ckpt = self.consolidation.get_checkpoint(ph)
+                    pdims = decompose_provenance_dimensions(
+                        prov,
+                        checkpoint=ckpt,
+                        source_kind=(
+                            "neo4j_and_sqlite"
+                            if parsed_sql
+                            else ("neo4j_only" if prov and prov.get("verification_status") == "neo4j_only" else "")
+                        ),
+                    )
                     return {
                         "found": True,
                         "entity_type": "paper",
                         "paper_hash": ph,
+                        "provenance_dimensions": pdims,
                         "provenance_record": prov,
                         "consolidation_checkpoint": ckpt,
                         "sqlite_metadata": (

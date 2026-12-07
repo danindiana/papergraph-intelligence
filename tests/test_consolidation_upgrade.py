@@ -207,9 +207,11 @@ def test_mechanisms_primitives_and_compositions(tmp_path: Path):
     rels = store.get_relationships(
         entity_id="mech_exp_family_softmax", rel_types=["MATHEMATICALLY_EQUIVALENT_TO"]
     )
-    assert len(rels) == 1
-    assert rels[0]["creation_method"] == "symbolically_verified"
-    assert "T (softmax temperature)" in rels[0]["parameter_mapping"]
+    assert len(rels) >= 2
+    boltz_rels = [r for r in rels if r["target_id"] == "mech_boltzmann_distribution"]
+    assert len(boltz_rels) == 1
+    assert boltz_rels[0]["creation_method"] == "symbolically_verified"
+    assert "T (softmax temperature)" in boltz_rels[0]["parameter_mapping"]
 
     comps = engine.find_compositions("softmax attention")
     assert len(comps["formal_compositions"]) >= 1
@@ -921,3 +923,447 @@ def test_controlled_anomaly_intake_and_auditor_disposition(tmp_path: Path):
     assert "integrity" in cov
     assert "by_origin" in cov["mechanisms"]
     assert cov["integrity"]["anomalies_by_disposition"].get("corrected", 0) >= 1
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Retrieval Precision, Revision Consistency & Verification Tests (Sections 1-7)
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+def test_mcp_capability_manifest_and_client_tool_aware_recommendations(tmp_path: Path):
+    from pgis.mcp_server import TOOL_MANIFEST_VERSION, get_version_manifest
+
+    cons_db = tmp_path / "cap.db"
+    store = ConsolidationStore(cons_db)
+    EntityResolver(store).seed_disambiguation_ontology()
+
+    pcfg = PGISConfig(
+        db_path=tmp_path / "empty.db",
+        consolidation_db_path=cons_db,
+        api_token="test_token",
+        ensure_fulltext_indexes=False,
+    )
+    retrieval = RetrievalService(pcfg)
+    mcp = MCPHandler(retrieval, TelemetryStore())
+
+    # 1. initialize advertises listChanged=True and consistent version metadata
+    init_resp, sid = mcp.handle_jsonrpc(
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "hermes-test"}}},
+        session_id=None,
+        client_ip="127.0.0.1",
+    )
+    assert sid is not None
+    assert init_resp["result"]["capabilities"]["tools"]["listChanged"] is True
+    sinfo = init_resp["result"]["serverInfo"]
+    manifest = get_version_manifest()
+    assert sinfo["tool_manifest_version"] == TOOL_MANIFEST_VERSION == manifest["tool_manifest_version"]
+    assert sinfo["tool_count"] == 15
+    assert "resolve_concept" in manifest["tools"]
+    assert "report_anomaly" in manifest["tools"]
+
+    # 2. Calling a tool before tools/list surfaces capability_sync_hint
+    call_before, _ = mcp.handle_jsonrpc(
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "search_mechanisms", "arguments": {"query": "Softmax"}},
+        },
+        session_id=sid,
+        client_ip="127.0.0.1",
+    )
+    payload_before = json.loads(call_before["result"]["content"][0]["text"])
+    assert "capability_sync_hint" in payload_before
+    assert payload_before["service_versions"]["tool_manifest_version"] == TOOL_MANIFEST_VERSION
+
+    # 3. After tools/list, session manifest is synchronized and hint clears
+    list_resp, _ = mcp.handle_jsonrpc(
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}},
+        session_id=sid,
+        client_ip="127.0.0.1",
+    )
+    assert len(list_resp["result"]["tools"]) == 15
+    call_after, _ = mcp.handle_jsonrpc(
+        {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {"name": "search_mechanisms", "arguments": {"query": "Softmax"}},
+        },
+        session_id=sid,
+        client_ip="127.0.0.1",
+    )
+    payload_after = json.loads(call_after["result"]["content"][0]["text"])
+    assert "capability_sync_hint" not in payload_after
+
+    # 4. expand_concept does NOT recommend calling resolve_concept when client lacks it
+    retrieval.graph.expand_concept = lambda concept, **kw: {
+        "found": True,
+        "concept": {"name": concept, "degree": 10},
+        "defining_papers": [],
+        "related_concepts": [],
+    }
+    res_no_tool, _ = retrieval.expand_concept(
+        "Diffusion", client_tools={"search_papers", "expand_concept"}
+    )
+    assert "call `resolve_concept`" not in res_no_tool.get("disambiguation_warning", "")
+    assert "candidate_senses" in res_no_tool.get("disambiguation_warning", "")
+
+
+def test_intra_response_canonical_consistency(tmp_path: Path):
+    cons_db = tmp_path / "consistency.db"
+    store = ConsolidationStore(cons_db)
+
+    # Reproduce exact cc_9332fa54fd678325 defect:
+    # canonical_concepts has verification_status='candidate_available',
+    # while concept_assignments has verification_status='verified_conditional'
+    cid = store.upsert_canonical_concept(
+        {
+            "canonical_id": "cc_9332fa54fd678325",
+            "preferred_name": "Spike Neural Network (SNN)",
+            "normalized_key": "spike neural network",
+            "aliases": ["Spike Neural Network (SNN)", "Spiking Neural Network (SNN)"],
+            "disciplines": ["neuroscience", "machine_learning"],
+            "definition": "Event-driven spiking neural architecture.",
+            "supporting_papers": ["p1", "p2"],
+            "source_entities": ["Spike Neural Network (SNN)"],
+            "verification_status": "candidate_available",
+        }
+    )
+    store.upsert_concept_assignment(
+        {
+            "source_concept_name": "Spike Neural Network (SNN)",
+            "normalized_source_name": "spike neural network",
+            "canonical_id": cid,
+            "relation_type": "INSTANCE_OF",
+            "confidence": 0.92,
+            "match_method": "context_disambiguated_sense",
+            "evidence_papers": ["p1"],
+            "verification_status": "verified_conditional",
+        }
+    )
+
+    pcfg = PGISConfig(
+        db_path=tmp_path / "empty.db",
+        consolidation_db_path=cons_db,
+        api_token="test_token",
+        ensure_fulltext_indexes=False,
+    )
+    retrieval = RetrievalService(pcfg)
+    # Stub Neo4j search_concepts to return the exact source concept node
+    retrieval.graph.search_concepts = lambda q, limit=15, forensic_mode=False: [
+        {
+            "entity_type": "Concept",
+            "name": "Spike Neural Network (SNN)",
+            "description": "Event-driven spiking network.",
+            "score": 5.0,
+            "paper_count": 2,
+            "total_degree": 4,
+            "sample_papers": [],
+        }
+    ]
+
+    res, _ = retrieval.search_concepts("Spike Neural Network")
+    per_hit = res["concepts"][0]["canonical_concept"]
+    arr_matches = [
+        c for c in res["canonical_concepts"] if c["canonical_id"] == cid
+    ]
+    assert len(arr_matches) >= 1
+    arr_hit = arr_matches[0]
+
+    # Intra-response canonical consistency invariants:
+    assert per_hit["canonical_id"] == arr_hit["canonical_id"] == cid
+    assert per_hit["verification_status"] == arr_hit["verification_status"] == "candidate_available"
+    assert per_hit["revision_id"] == arr_hit["revision_id"]
+    assert per_hit["revision_id"].startswith("rev_")
+    assert per_hit["lifecycle_state"] == arr_hit["lifecycle_state"]
+    assert per_hit["is_active"] == arr_hit["is_active"] is True
+    # Assignment-level status preserved strictly in its own separate sub-object
+    assert per_hit["assignment"]["assignment_verification_status"] == "verified_conditional"
+
+
+def test_conflict_retrieval_precision_and_abstention_for_gnn_scaling(tmp_path: Path):
+    from pgis.consolidation_reader import ConsolidationReader
+
+    cons_db = tmp_path / "conflicts_precision.db"
+    store = ConsolidationStore(cons_db)
+
+    # Seed unrelated DP and NeRF conflicts mentioning generic word "scaling"
+    dp_clm = store.upsert_claim(
+        {
+            "paper_hash": "p_dp",
+            "paper_name": "dp_paper.pdf",
+            "subject": "Differential Privacy (DP)",
+            "predicate": "limitation_or_failure_mode",
+            "object_outcome": "RNN-based layers suffer from scaling overhead under differential privacy.",
+            "source_passage": "RNN-based layers suffer from scaling overhead.",
+        }
+    )
+    store.upsert_relationship(
+        {
+            "source_type": "ScientificClaim",
+            "source_id": dp_clm,
+            "rel_type": "LIMITS_APPLICABILITY_OF",
+            "target_type": "CanonicalConcept",
+            "target_id": "subj:differential privacy",
+            "creation_method": "author_stated",
+            "verification_status": "candidate_available",
+            "derivation": "Author-stated limitation for Differential Privacy: RNN layers suffer from scaling issues.",
+            "supporting_papers": ["p_dp"],
+        }
+    )
+    nerf_clm = store.upsert_claim(
+        {
+            "paper_hash": "p_nerf",
+            "paper_name": "nerf_rl.pdf",
+            "subject": "Neural Radiance Field (NeRF)",
+            "predicate": "limitation_or_failure_mode",
+            "object_outcome": "NeRF policy scaling degrades on large 3D scenes.",
+            "source_passage": "NeRF policy scaling degrades on large 3D scenes.",
+        }
+    )
+    store.upsert_relationship(
+        {
+            "source_type": "ScientificClaim",
+            "source_id": nerf_clm,
+            "rel_type": "LIMITS_APPLICABILITY_OF",
+            "target_type": "CanonicalConcept",
+            "target_id": "subj:neural radiance field",
+            "creation_method": "author_stated",
+            "verification_status": "candidate_available",
+            "derivation": "Author-stated limitation for NeRF: scaling degrades on large scenes.",
+            "supporting_papers": ["p_nerf"],
+        }
+    )
+    # Seed a genuinely relevant GNN limitation
+    gnn_clm = store.upsert_claim(
+        {
+            "paper_hash": "p_gnn",
+            "paper_name": "gnn_scale.pdf",
+            "subject": "Graph Neural Network (GNN)",
+            "predicate": "limitation_or_failure_mode",
+            "object_outcome": "Neighborhood explosion limits full-batch GNN scaling on billion-edge graphs.",
+            "environment_or_population": "OGB",
+            "source_passage": "Neighborhood explosion limits full-batch GNN scaling.",
+        }
+    )
+    store.upsert_relationship(
+        {
+            "source_type": "ScientificClaim",
+            "source_id": gnn_clm,
+            "rel_type": "LIMITS_APPLICABILITY_OF",
+            "target_type": "CanonicalConcept",
+            "target_id": "subj:graph neural network",
+            "creation_method": "author_stated",
+            "verification_status": "candidate_available",
+            "derivation": "Author-stated limitation for Graph Neural Network (GNN): neighborhood explosion limits scaling.",
+            "supporting_papers": ["p_gnn"],
+        }
+    )
+
+    reader = ConsolidationReader(cons_db)
+    det = reader.get_counterevidence_relationships_detailed(
+        "graph neural networks scale efficiently to billion-edge graphs", limit=5
+    )
+    assert det["abstained"] is False
+    assert len(det["direct_conflicts"]) == 1
+    hit = det["direct_conflicts"][0]
+    assert hit["source_id"] == gnn_clm
+    assert hit["relevance_tier"] == "direct_subject_match"
+    assert hit["relationship_epistemic_category"] == "author_stated_relationship"
+    assert len(hit["matched_entities"]) >= 1
+    assert len(hit["relevance_signals"]) >= 1
+
+    # Unindexed domain abstains cleanly rather than returning DP or NeRF
+    abstain_det = reader.get_counterevidence_relationships_detailed(
+        "topological quantum qubit error correction scaling", limit=5
+    )
+    assert abstain_det["abstained"] is True
+    assert abstain_det["direct_conflicts"] == []
+    assert "abstained" in abstain_det["abstention_note"].lower()
+
+
+def test_narrow_mathematical_property_verifications(tmp_path: Path):
+    from paper_consolidator.math_norm import (
+        verify_binary_softmax_ddm_choice_correspondence,
+        verify_iia_softmax_vs_context_divisive,
+        verify_noisy_logistic_normal_boundaries,
+        verify_translation_invariance_softmax_vs_divisive,
+    )
+
+    ti = verify_translation_invariance_softmax_vs_divisive()
+    assert ti["verified"] is True
+    assert ti["softmax_shift_residual"] == "0"
+    assert ti["epistemic_category"] == "symbolically_verified_property"
+
+    iia = verify_iia_softmax_vs_context_divisive()
+    assert iia["verified"] is True
+    assert iia["d_softmax_ratio_dz3"] == "0"
+
+    ddm = verify_binary_softmax_ddm_choice_correspondence()
+    assert ddm["verified"] is True
+    assert ddm["residual"] == "0"
+
+    ln = verify_noisy_logistic_normal_boundaries()
+    assert ln["verified"] is True
+    assert ln["epistemic_category"] == "computationally_tested_property"
+    assert ln["abs_error_unrescaled_large_sigma"] > 0.05
+
+    store = ConsolidationStore(tmp_path / "math_props.db")
+    EntityResolver(store).seed_disambiguation_ontology()
+    res = MechanismEngine(store).seed_representative_mechanisms()
+    nmv = res["narrow_math_verifications"]
+    assert nmv["recorded_relationships"] == 6
+    assert nmv["translation_invariance_verified"] is True
+    assert nmv["binary_softmax_ddm_verified"] is True
+
+    cov = store.get_coverage_stats()
+    assert cov["claims_and_conflicts"]["verified_mathematical_properties"] >= 4
+    assert cov["claims_and_conflicts"]["verified_empirical_conflicts"] == 0
+
+
+def test_suppressed_hub_abstention_without_false_friend_fallback(tmp_path: Path):
+    from pgis.graph_store import GraphStore, _candidate_matches_query_sense
+
+    # Direct false-friend check
+    assert (
+        _candidate_matches_query_sense(
+            "Neural Network Operations", "Network Operations Space"
+        )
+        is False
+    )
+    assert (
+        _candidate_matches_query_sense(
+            "Neural Network Operations", "Neural Network Quantization Operations"
+        )
+        is True
+    )
+
+    gs = GraphStore(
+        PGISConfig(
+            db_path=tmp_path / "e.db",
+            consolidation_db_path=tmp_path / "c.db",
+            api_token="t",
+            ensure_fulltext_indexes=False,
+        )
+    )
+    gs._has_ft = lambda idx: True
+
+    def _fake_read(cypher: str, params: dict | None = None, **kw):
+        if "MATCH (c:Concept {name: $name})" in cypher:
+            return [
+                {
+                    "name": "Neural Network Operations",
+                    "definition": "Broad legacy hub.",
+                    "degree": 2067,
+                }
+            ]
+        if "fulltext.queryNodes('pgis_concept_ft'" in cypher:
+            return [
+                {
+                    "name": "Neural Network Operations",
+                    "definition": "Broad legacy hub.",
+                    "degree": 2067,
+                    "score": 10.0,
+                },
+                {
+                    "name": "Network Operations Space",
+                    "definition": "Unrelated network space.",
+                    "degree": 34,
+                    "score": 7.5,
+                },
+            ]
+        return []
+
+    gs._run_read = _fake_read
+    res_default = gs.expand_concept("Neural Network Operations", forensic_mode=False)
+    assert res_default["found"] is False
+    assert res_default["abstained"] is True
+    assert res_default["suppressed_hub"] is True
+    # MUST NOT silently substitute "Network Operations Space"!
+    assert "concept" not in res_default
+    assert all(
+        c["name"] != "Network Operations Space"
+        for c in res_default.get("disambiguation_candidates", [])
+    )
+
+    # Forensic mode still accesses raw legacy hub diagnostically
+    res_forensic = gs.expand_concept("Neural Network Operations", forensic_mode=True)
+    assert res_forensic["found"] is True
+    assert res_forensic["concept"]["name"] == "Neural Network Operations"
+
+
+def test_orthogonal_provenance_dimensions_and_versioned_fundamentality(tmp_path: Path):
+    from paper_consolidator import FUNDAMENTALITY_RANKING_VERSION
+    from paper_consolidator.provenance import decompose_provenance_dimensions
+
+    # 1. Orthogonal provenance dimensions
+    d_ver = decompose_provenance_dimensions(
+        {
+            "verification_status": "source_verified",
+            "in_sqlite": True,
+            "in_ocr_cache": True,
+            "neo4j_node_count": 1,
+            "verified_pdf_path": "/papers/a.pdf",
+            "verified_sha256_prefix": "abcdef1234567890",
+        },
+        checkpoint={"status": "completed"},
+    )
+    assert d_ver["consolidation_processing_state"] == "consolidated"
+    assert d_ver["document_store_presence"] == "in_sqlite_and_neo4j"
+    assert d_ver["original_source_availability"] == "pdf_and_ocr_accessible"
+    assert d_ver["source_identity_verification"] == "sha256_verified"
+    assert d_ver["passage_retrieval_capability"] == "verbatim_pdf_or_ocr"
+
+    d_extr = decompose_provenance_dimensions(
+        {
+            "verification_status": "extraction_only",
+            "in_sqlite": True,
+            "in_ocr_cache": False,
+            "neo4j_node_count": 1,
+            "verified_pdf_path": "",
+            "verified_sha256_prefix": "",
+        },
+        checkpoint={"status": "completed"},
+    )
+    assert d_extr["original_source_availability"] == "no_local_original_source"
+    assert d_extr["passage_retrieval_capability"] == "extracted_sections_only"
+
+    d_neo = decompose_provenance_dimensions(
+        {
+            "verification_status": "neo4j_only",
+            "in_sqlite": False,
+            "in_ocr_cache": False,
+            "neo4j_node_count": 1,
+            "verified_pdf_path": "",
+            "verified_sha256_prefix": "",
+        },
+        checkpoint=None,
+    )
+    assert d_neo["document_store_presence"] == "neo4j_only"
+    assert d_neo["passage_retrieval_capability"] == "unavailable_neo4j_only"
+
+    # 2. Versioned fundamentality migration eliminates mixed-version scores
+    store = ConsolidationStore(tmp_path / "fund.db")
+    store.upsert_mechanism(
+        {
+            "mechanism_id": "mech_mined_old_v1",
+            "name": "Legacy Mined Mechanism",
+            "applicable_domains": ["ml", "vision", "nlp"],
+            "computational_operations": ["op1"],
+            "source_entities": ["A", "B", "C"],
+            "origin_type": "auto_mined_candidate",
+            "verification_status": "candidate_available",
+            "fundamentality_score": 0.54,
+            "ranking_version": "fundamentality_v1",
+        }
+    )
+    engine = MechanismEngine(store)
+    res = engine.recompute_all_fundamentality()
+    assert res["recomputed"] == 1
+    assert res["ranking_version"] == FUNDAMENTALITY_RANKING_VERSION
+    m = store.get_mechanism("mech_mined_old_v1")
+    assert m["ranking_version"] == FUNDAMENTALITY_RANKING_VERSION
+    assert m["fundamentality_breakdown"]["ranking_version"] == FUNDAMENTALITY_RANKING_VERSION
+    assert m["fundamentality_breakdown"]["comparable_only_within_version"] is True
+    assert m["fundamentality_score"] < 0.54  # provisional discount applied!

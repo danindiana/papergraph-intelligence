@@ -387,3 +387,258 @@ def extract_latex_expressions(text: str, *, limit: int = 8) -> list[str]:
             if len(found) >= limit:
                 break
     return found
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Deterministic Narrowly Scoped Mathematical Property Verification (Section 4)
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+def verify_translation_invariance_softmax_vs_divisive() -> dict[str, Any]:
+    """Symbolically prove ordinary softmax is translation-invariant while
+    uncentered L1 divisive normalization is NOT (except when all inputs are equal).
+
+    Epistemic category: `symbolically_verified_property` (NOT an empirical contradiction).
+    """
+    z1, z2, c = sp.symbols("z1 z2 c", real=True)
+    T = sp.Symbol("T", positive=True, real=True)
+    x1, x2 = sp.symbols("x1 x2", positive=True, real=True)
+
+    sm = sp.exp(z1 / T) / (sp.exp(z1 / T) + sp.exp(z2 / T))
+    sm_shifted = sp.exp((z1 + c) / T) / (sp.exp((z1 + c) / T) + sp.exp((z2 + c) / T))
+    sm_diff = sp.simplify(sm_shifted - sm)
+
+    div = x1 / (x1 + x2)
+    div_shifted = (x1 + c) / ((x1 + c) + (x2 + c))
+    div_diff = sp.factor(sp.simplify(div_shifted - div))
+
+    # Concrete deterministic counterexample: x=(1, 3), c=1 -> 1/4 != 2/6
+    ce_orig = div.subs({x1: 1, x2: 3})
+    ce_shift = div_shifted.subs({x1: 1, x2: 3, c: 1})
+    ce_delta = sp.simplify(ce_shift - ce_orig)
+
+    verified = (sm_diff == 0) and (div_diff != 0) and (ce_delta != 0)
+    return {
+        "property_id": "prop_translation_invariance_softmax_vs_l1_divisive",
+        "verified": bool(verified),
+        "verification_method": "sympy_symbolic_invariance_and_counterexample",
+        "epistemic_category": "symbolically_verified_property",
+        "softmax_shift_residual": str(sm_diff),
+        "divisive_shift_residual": str(div_diff),
+        "counterexample": {
+            "inputs": {"x1": 1, "x2": 3, "c": 1},
+            "unshifted_value": str(ce_orig),
+            "shifted_value": str(ce_shift),
+            "difference": str(ce_delta),
+        },
+        "assumptions": [
+            "Ordinary softmax: z in R^n, T > 0",
+            "Uncentered L1 divisive normalization: x_i > 0, x_1 + x_2 + 2c > 0",
+            "Additive shift c != 0 with heterogeneous inputs (x_1 != x_2)",
+        ],
+        "scope_boundary": (
+            "Translation invariance holds identically for ordinary softmax for all c in R, "
+            "fails for uncentered L1 divisive normalization whenever c != 0 and inputs are unequal "
+            "(trivially coincides only on the degenerate uniform ray x_1 == x_2)."
+        ),
+    }
+
+
+def verify_iia_softmax_vs_context_divisive() -> dict[str, Any]:
+    """Symbolically prove ordinary softmax satisfies Independence of Irrelevant Alternatives (IIA)
+    on choice ratios p_1/p_2, whereas context-dependent divisive normalization with semi-saturation
+    or context-weighted pool modifies relative response ratios / absolute responses under distractor z_3.
+
+    Epistemic category: `symbolically_verified_property`.
+    """
+    z1, z2, z3 = sp.symbols("z1 z2 z3", real=True)
+    T = sp.Symbol("T", positive=True, real=True)
+    x1, x2, x3, sigma = sp.symbols("x1 x2 x3 sigma", positive=True, real=True)
+    w3 = sp.Symbol("w3", positive=True, real=True)
+
+    # Softmax ratio p1 / p2 is strictly independent of distractor z3
+    p1_sm = sp.exp(z1 / T) / (sp.exp(z1 / T) + sp.exp(z2 / T) + sp.exp(z3 / T))
+    p2_sm = sp.exp(z2 / T) / (sp.exp(z1 / T) + sp.exp(z2 / T) + sp.exp(z3 / T))
+    ratio_sm = sp.simplify(p1_sm / p2_sm)
+    d_ratio_sm_dz3 = sp.simplify(sp.diff(ratio_sm, z3))
+
+    # Context-dependent divisive normalization with option-specific semi-saturation / context pool:
+    # r_i = x_i / (sigma_i + x_1 + x_2 + w3 * x_3) -> when sigma_1 != sigma_2 or exponent n != 1, ratio depends on x3!
+    s1, s2 = sp.symbols("s1 s2", positive=True, real=True)
+    r1_dn = x1 / (s1 + x1 + x2 + w3 * x3)
+    r2_dn = x2 / (s2 + x1 + x2 + w3 * x3)
+    ratio_dn = sp.simplify(r1_dn / r2_dn)
+    d_ratio_dn_dx3 = sp.factor(sp.diff(ratio_dn, x3))
+
+    # Even with shared sigma > 0, divisive normalization is NOT scale-invariant in x (unlike homogeneous L1):
+    r1_shared = x1 / (sigma + x1 + x2 + w3 * x3)
+    d_r1_scale = sp.factor(
+        sp.simplify(
+            (2 * x1) / (sigma + 2 * x1 + 2 * x2 + 2 * w3 * x3) - r1_shared
+        )
+    )
+
+    verified = (d_ratio_sm_dz3 == 0) and (d_ratio_dn_dx3 != 0) and (d_r1_scale != 0)
+    return {
+        "property_id": "prop_iia_and_context_dependence_softmax_vs_divisive",
+        "verified": bool(verified),
+        "verification_method": "sympy_symbolic_derivative_check",
+        "epistemic_category": "symbolically_verified_property",
+        "softmax_ratio": str(ratio_sm),
+        "d_softmax_ratio_dz3": str(d_ratio_sm_dz3),
+        "d_heterogeneous_divisive_ratio_dx3": str(d_ratio_dn_dx3),
+        "shared_sigma_scale_sensitivity": str(d_r1_scale),
+        "assumptions": [
+            "Ordinary softmax over 3 alternatives (z1, z2, z3) with T > 0",
+            "Context-dependent divisive normalization with positive semi-saturation constant sigma > 0 and distractor pool weight w3 > 0",
+        ],
+        "scope_boundary": (
+            "Ordinary softmax strictly preserves IIA (d(p1/p2)/dz3 == 0). Shared-sigma divisive normalization "
+            "preserves r1/r2 = x1/x2 ONLY when sigma is identical across channels and no channel-specific nonlinearity applies, "
+            "yet still breaks input scale invariance (d != 0 for sigma > 0) and differs algebraically from exponential softmax; "
+            "channel-specific semi-saturation (s1 != s2) strictly breaks IIA."
+        ),
+    }
+
+
+def verify_binary_softmax_ddm_choice_correspondence() -> dict[str, Any]:
+    """Symbolically prove the exact binary Softmax <-> unbiased symmetric Drift-Diffusion Model (DDM)
+    eventual-choice probability correspondence under stated assumptions, alongside explicit scope limits.
+
+    Epistemic category: `symbolically_verified_property`.
+    """
+    z1, z2, v = sp.symbols("z1 z2 v", real=True)
+    T, a, s = sp.symbols("T a s", positive=True, real=True)
+
+    # Binary softmax: P(choice=1) = exp(z1/T) / (exp(z1/T) + exp(z2/T)) = 1 / (1 + exp(-(z1 - z2)/T))
+    p_softmax = sp.exp(z1 / T) / (sp.exp(z1 / T) + sp.exp(z2 / T))
+    # Unbiased symmetric DDM (starting point z_0 = a/2, constant drift v, noise s > 0, absorbing bounds 0, a):
+    # Kolmogorov backward equation gives P(upper) = 1 / (1 + exp(-2*v*a / s^2))
+    p_ddm = 1 / (1 + sp.exp(-2 * v * a / (s**2)))
+
+    # Substitute (z1 - z2) / T = 2*v*a / s^2  (i.e. z1 = z2 + 2*v*a*T / s^2)
+    mapped = p_softmax.subs({z1: z2 + 2 * v * a * T / (s**2)})
+    residual = sp.simplify(mapped - p_ddm)
+
+    # Also verify non-equivalence when starting point is biased (z_0 != a/2):
+    # General DDM absorption probability: (1 - exp(-2*v*z0/s^2)) / (1 - exp(-2*v*a/s^2))
+    z0 = sp.Symbol("z0", positive=True, real=True)
+    p_ddm_biased = (1 - sp.exp(-2 * v * z0 / (s**2))) / (
+        1 - sp.exp(-2 * v * a / (s**2))
+    )
+    biased_gap = sp.simplify(
+        p_ddm_biased.subs({v: 1, a: 2, s: 1, z0: sp.Rational(3, 2)})
+        - p_ddm.subs({v: 1, a: 2, s: 1})
+    )
+
+    verified = (residual == 0) and (biased_gap != 0)
+    return {
+        "property_id": "prop_binary_softmax_ddm_eventual_choice",
+        "verified": bool(verified),
+        "verification_method": "sympy_symbolic_substitution",
+        "epistemic_category": "symbolically_verified_property",
+        "parameter_mapping": "(z1 - z2) / T = 2 * v * a / s^2",
+        "residual": str(residual),
+        "biased_start_point_gap_example": str(biased_gap),
+        "assumptions": [
+            "Two-alternative forced choice (binary softmax vs 2-boundary DDM)",
+            "Unbiased symmetric starting point z_0 = a / 2",
+            "Constant within-trial drift rate v and stationary Gaussian noise s > 0",
+            "Time-invariant absorbing boundaries at 0 and a (no collapsing bounds, no across-trial drift variability)",
+            "Correspondence applies strictly to marginal eventual-choice probability, NOT reaction-time distributions",
+        ],
+        "scope_boundary": (
+            "Exact mathematical equivalence holds strictly for marginal choice probability under unbiased "
+            "starting point z_0 = a/2 and fixed boundaries; fails for biased starting points (z_0 != a/2), "
+            "collapsing boundaries, urgency signals, across-trial drift variability, or joint choice-RT modeling."
+        ),
+    }
+
+
+def verify_noisy_logistic_normal_boundaries() -> dict[str, Any]:
+    """Deterministically verify boundaries of the noisy logistic-normal correspondence
+    y = softmax(z), z ~ N(mu, sigma^2 I) vs deterministic softmax(mu) and temperature-scaled
+    approximations via deterministic Gauss-Hermite quadrature.
+
+    Epistemic category: `computationally_tested_property`.
+    """
+    import math
+
+    # 11-point Gauss-Hermite nodes & weights for standard normal expectation E[f(sqrt(2)*t)]
+    # Exact deterministic quadrature for smooth bounded sigmoid integrands (precision < 1e-8)
+    gh_nodes = [
+        -3.6684708465595825,
+        -2.7832900997816518,
+        -2.0259480158257553,
+        -1.3265570844949328,
+        -0.6568095668820998,
+        0.0,
+        0.6568095668820998,
+        1.3265570844949328,
+        2.0259480158257553,
+        2.7832900997816518,
+        3.6684708465595825,
+    ]
+    gh_weights = [
+        1.4395603937142582e-06,
+        0.00034681946632334603,
+        0.011911395444911535,
+        0.1172278751677085,
+        0.429359752356125,
+        0.6547592869145918,
+        0.429359752356125,
+        0.1172278751677085,
+        0.011911395444911535,
+        0.00034681946632334603,
+        1.4395603937142582e-06,
+    ]
+    inv_sqrt_pi = 1.0 / math.sqrt(math.pi)
+
+    def _sigmoid(x: float) -> float:
+        return 1.0 / (1.0 + math.exp(-x))
+
+    def _expected_binary_logistic_normal(delta_mu: float, sigma_diff: float) -> float:
+        # E[sigmoid(delta_mu + sigma_diff * eps)], eps ~ N(0, 1)
+        total = 0.0
+        for node, w in zip(gh_nodes, gh_weights):
+            total += w * _sigmoid(delta_mu + sigma_diff * math.sqrt(2.0) * node)
+        return total * inv_sqrt_pi
+
+    # Case 1: Small noise (sigma=0.1, delta_mu=2.0) -> close to deterministic softmax
+    det_val = _sigmoid(2.0)
+    small_noise_val = _expected_binary_logistic_normal(2.0, 0.1)
+    small_err = abs(small_noise_val - det_val)
+
+    # Case 2: Moderate/large noise (sigma=1.5, delta_mu=2.0) -> strict Jensen attenuation away from softmax(mu)
+    large_noise_val = _expected_binary_logistic_normal(2.0, 1.5)
+    large_err = abs(large_noise_val - det_val)
+
+    # Case 3: MacKay probit-style temperature rescaling approx: sigmoid(delta_mu / sqrt(1 + pi*sigma^2/8))
+    mackay_val = _sigmoid(2.0 / math.sqrt(1.0 + (math.pi * (1.5**2)) / 8.0))
+    mackay_err = abs(large_noise_val - mackay_val)
+
+    verified = (small_err < 0.005) and (large_err > 0.05) and (mackay_err < large_err)
+    return {
+        "property_id": "prop_noisy_logistic_normal_boundaries",
+        "verified": bool(verified),
+        "verification_method": "deterministic_gauss_hermite_quadrature_11pt",
+        "epistemic_category": "computationally_tested_property",
+        "test_point": {"delta_mu": 2.0, "small_sigma": 0.1, "large_sigma": 1.5},
+        "deterministic_softmax": round(det_val, 6),
+        "expected_logistic_normal_small_sigma": round(small_noise_val, 6),
+        "expected_logistic_normal_large_sigma": round(large_noise_val, 6),
+        "mackay_temperature_approx_large_sigma": round(mackay_val, 6),
+        "abs_error_unrescaled_small_sigma": round(small_err, 6),
+        "abs_error_unrescaled_large_sigma": round(large_err, 6),
+        "abs_error_mackay_rescaled_large_sigma": round(mackay_err, 6),
+        "assumptions": [
+            "Binary logit difference z1 - z2 ~ N(delta_mu, sigma_diff^2)",
+            "Isotropic / scalar variance family (full anisotropic covariance requires multi-dimensional integration)",
+        ],
+        "scope_boundary": (
+            "Under isotropic Gaussian logit noise, E[softmax(z)] != softmax(E[z]) due to nonlinear curvature "
+            "(error > 0.05 at delta_mu=2.0, sigma=1.5). Approximate correspondence holds ONLY in the small-variance "
+            "limit (sigma -> 0) or under explicit variance-dependent temperature rescaling T_eff = sqrt(1 + pi*sigma^2/8), "
+            "and breaks further for correlated/anisotropic covariance matrices Sigma."
+        ),
+    }

@@ -1,7 +1,7 @@
 ---
 name: papergraph-research
 description: "Consult the live PaperGraph Intelligence Service (PGIS) MCP knowledge graph on scientific, mathematical, engineering, programming, and research tasks with mechanism-centric retrieval and strict epistemic discipline."
-version: 0.3.1
+version: 0.3.2
 author: Paper Processor / PGIS
 license: MIT
 platforms: [linux, macos, windows]
@@ -33,10 +33,11 @@ Consult `papergraph` automatically for scientific, mathematical, ML/AI, algorith
    - `search_mechanisms(query)` & `get_mechanism(mechanism)` — retrieve equations, assumptions, invariants, primitive composition DAGs, `origin_type` (`manually_seeded` vs `auto_mined_candidate`), `lifecycle_state`, and `fundamentality_breakdown` (experimental retrieval heuristic; never cite fundamentality as scientific truth).
    - `find_equivalences(query)` — inspect explicit variable/parameter mappings, required assumptions, failure conditions, and verification method (`symbolically_verified` vs `STRUCTURALLY_ANALOGOUS_TO` vs `llm_proposed`).
    - `find_compositions(goal)` — inspect formally typed compositions separately from heuristic suggestions.
-4. For paper-level exploration, conflicts, and verification, use `search_papers`, `search_concepts`, `expand_concept`, `find_evidence`, `find_connections`, `find_counterevidence` (which distinguishes `LIMITS_APPLICABILITY_OF` and `DIFFERENT_EXPERIMENTAL_REGIME` from `DIRECTLY_CONTRADICTS`), `get_provenance(identifier)`, and **`get_source_passage(paper_id, query)`** to verify critical claims against verbatim text.
-5. Default retrieval suppresses legacy lexical super-hubs (e.g., `Neural Network Operations`); pass `forensic_mode=true` ONLY when performing raw-graph diagnostics.
-6. If you observe a semantic integrity defect (acronym collision, false merge, lexical hub pollution, mechanism false positive, or provenance mismatch), you may call `report_anomaly(...)` to enqueue an untrusted audit lead for the consolidator — this never mutates scientific knowledge directly.
-7. For models without native MCP tool calling, inject `POST /api/context` (or `python -m pgis.ollama_augment`) before generation.
+4. For paper-level exploration, conflicts, and verification, use `search_papers`, `search_concepts`, `expand_concept`, `find_evidence`, `find_connections`, `find_counterevidence` (which strictly separates `symbolically_verified_property` / `computationally_tested_property` / `author_stated_relationship` from `empirical_disagreement`, and abstains rather than returning unrelated lexical conflicts), `get_provenance(identifier)` (inspect the 5 orthogonal `provenance_dimensions` rather than treating status as a linear lifecycle), and **`get_source_passage(paper_id, query)`** to verify critical claims against verbatim text.
+5. Default retrieval suppresses legacy lexical super-hubs (e.g., `Neural Network Operations`) and abstains rather than silently substituting unrelated approximate concepts; pass `forensic_mode=true` ONLY when performing raw-graph or exploratory lexical diagnostics.
+6. Check `service_versions.tool_manifest_version` and `ranking_version`: never compare fundamentality scores across different `ranking_version` releases. If a client session is missing newer tools (`resolve_concept`, `search_mechanisms`, `find_equivalences`, `get_mechanism`, `find_compositions`, `get_provenance`, `report_anomaly`), refresh MCP capabilities by reconnecting the `papergraph` MCP server or re-invoking `tools/list` (check `GET /api/capabilities` for the current manifest).
+7. If you observe a semantic integrity defect (acronym collision, false merge, lexical hub pollution, mechanism false positive, or provenance mismatch), you may call `report_anomaly(...)` to enqueue an untrusted audit lead for the consolidator — this never mutates scientific knowledge directly.
+8. For models without native MCP tool calling, inject `POST /api/context` (or `python -m pgis.ollama_augment`) before generation.
 
 ## 2. Six Required Epistemic Categories
 

@@ -151,8 +151,32 @@ class PaperConsolidator:
         return summary
 
     def seed_representative_corpus_cases(self) -> dict[str, Any]:
-        """Connect the 6 Section-21 representative cases directly to real paper-local concepts in Neo4j/SQLite."""
+        """Connect representative cases to real papers/concepts in Neo4j/SQLite, ground narrow
+        mathematical verifications with real corpus paper hashes, and align ranking versions."""
         boot = self.bootstrap_foundations()
+        # Ground the 4 narrow mathematical property verifications in real corpus papers when available
+        corpus_papers: dict[str, list[str]] = {}
+        pconn = self._connect_papers_ro()
+        if pconn is not None:
+            try:
+                for key, kw in (
+                    ("divisive_normalization", "divisive normalization"),
+                    ("drift_diffusion", "drift-diffusion"),
+                    ("logistic_normal", "logistic-normal"),
+                ):
+                    rows = pconn.execute(
+                        "SELECT paper_hash FROM papers WHERE lower(summary_md) LIKE ? OR lower(symbolic_logic_md) LIKE ? LIMIT 6",
+                        (f"%{kw}%", f"%{kw}%"),
+                    ).fetchall()
+                    corpus_papers[key] = [r[0] for r in rows if r[0]]
+            except Exception:
+                pass
+            finally:
+                pconn.close()
+        math_ver = self.mechanisms.verify_and_record_narrow_math_properties(
+            corpus_papers=corpus_papers
+        )
+        recomp = self.mechanisms.recompute_all_fundamentality()
         representative_queries = [
             "Binarized Neural Network",
             "Softmax",
@@ -209,6 +233,8 @@ class PaperConsolidator:
         self.store.update_control(last_checkpoint_at=now_iso(), current_task="idle")
         return {
             "bootstrap": boot,
+            "narrow_math_verifications": math_ver,
+            "fundamentality_recompute": recomp,
             "representative_concepts_resolved": resolved_samples,
             "provenance": prov_res,
             "neo4j_projection": proj_res,
@@ -701,7 +727,10 @@ class PaperConsolidator:
                             current_task="knowledge_integrity_audit",
                             last_heartbeat_at=now_iso(),
                         )
-                        self.auditor.run_audit_cycle(budget=10)
+                        try:
+                            self.auditor.run_audit_cycle(budget=10)
+                        except Exception as exc:
+                            logger.warning("Integrity audit cycle failed: %s", exc)
                         self.store.update_control(
                             current_task="idle", last_heartbeat_at=now_iso()
                         )

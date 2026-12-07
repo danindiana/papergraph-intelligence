@@ -89,6 +89,11 @@ def main() -> int:
     p_anom.add_argument("--limit", type=int, default=30)
 
     sub.add_parser(
+        "recompute-fundamentality",
+        help="Recompute fundamentality scores for all active FormalMechanisms onto the current ranking_version.",
+    )
+
+    sub.add_parser(
         "status", help="Show consolidation coverage and service status JSON."
     )
     sub.add_parser("pause", help="Pause running consolidation loop.")
@@ -185,6 +190,12 @@ def main() -> int:
         store = ConsolidationStore(cfg.consolidation_db_path, read_only=True)
         res = store.list_anomaly_reports(disposition=args.disposition, limit=args.limit)
         print(json.dumps({"count": len(res), "anomalies": res}, indent=2))
+        return 0
+
+    if args.cmd == "recompute-fundamentality":
+        svc = PaperConsolidator(cfg)
+        res = svc.mechanisms.recompute_all_fundamentality()
+        print(json.dumps(res, indent=2))
         return 0
 
     store = ConsolidationStore(cfg.consolidation_db_path, read_only=False)

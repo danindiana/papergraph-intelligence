@@ -20,7 +20,11 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from paper_consolidator import ALGO_VERSION, SCHEMA_VERSION
+from paper_consolidator import (
+    ALGO_VERSION,
+    FUNDAMENTALITY_RANKING_VERSION,
+    SCHEMA_VERSION,
+)
 
 # Complete typed scientific relationship vocabulary (Sections 3, 11, 13)
 SCIENTIFIC_RELATIONSHIP_TYPES: frozenset[str] = frozenset(
@@ -609,6 +613,18 @@ def stable_id(prefix: str, key: str) -> str:
     return f"{prefix}_{digest}"
 
 
+def compute_record_revision(
+    entity_id: str,
+    updated_at: str,
+    verification_status: str,
+    lifecycle_state: str,
+    extra: str = "",
+) -> str:
+    """Deterministic revision identifier for derived records & intra-response consistency checks."""
+    payload = f"{entity_id}|{updated_at}|{verification_status}|{lifecycle_state}|{extra}"
+    return f"rev_{hashlib.sha256(payload.encode('utf-8')).hexdigest()[:12]}"
+
+
 def _jloads(val: str | None, default: Any) -> Any:
     if not val:
         return default
@@ -732,6 +748,7 @@ class ConsolidationStore:
                     ("origin_type", "TEXT NOT NULL DEFAULT 'manually_seeded'"),
                     ("lifecycle_state", "TEXT NOT NULL DEFAULT 'current'"),
                     ("fundamentality_breakdown_json", "TEXT NOT NULL DEFAULT '{}'"),
+                    ("ranking_version", "TEXT NOT NULL DEFAULT 'fundamentality_v1'"),
                 ],
             )
             # Ensure pre-existing auto-mined candidate mechanisms are never mislabeled manually_seeded
@@ -1325,10 +1342,19 @@ class ConsolidationStore:
             conn.close()
 
     def _hydrate_canonical(self, row: sqlite3.Row) -> dict[str, Any]:
+        keys = row.keys()
+        lstate = row["lifecycle_state"] if "lifecycle_state" in keys else "provisional"
+        vstat = row["verification_status"]
+        sup_cnt = int(row["supporting_papers_count"])
+        rev_id = compute_record_revision(
+            row["canonical_id"], row["updated_at"], vstat, lstate, str(sup_cnt)
+        )
         return {
             "canonical_id": row["canonical_id"],
             "preferred_name": row["preferred_name"],
             "normalized_key": row["normalized_key"],
+            "revision_id": rev_id,
+            "authoritative_source": "consolidation_store",
             "aliases": _jloads(row["aliases_json"], []),
             "acronym_expansions": _jloads(row["acronym_expansions_json"], []),
             "disciplines": _jloads(row["disciplines_json"], []),
@@ -1337,11 +1363,19 @@ class ConsolidationStore:
                 row["distinguishing_chars_json"], []
             ),
             "disambiguation_context": row["disambiguation_context"],
-            "verification_status": row["verification_status"],
+            "verification_status": vstat,
             "processing_state": row["processing_state"],
+            "lifecycle_state": lstate,
+            "is_active": lstate not in ("superseded", "rejected"),
             "supporting_papers": _jloads(row["supporting_papers_json"], []),
             "source_entities": _jloads(row["source_entities_json"], []),
-            "supporting_papers_count": int(row["supporting_papers_count"]),
+            "supporting_papers_count": sup_cnt,
+            "confirmed_papers_count": int(row["confirmed_papers_count"])
+            if "confirmed_papers_count" in keys
+            else 0,
+            "provisional_papers_count": int(row["provisional_papers_count"])
+            if "provisional_papers_count" in keys
+            else sup_cnt,
             "source_entity_count": int(row["source_entity_count"]),
             "domain_diversity": float(row["domain_diversity"]),
             "ambiguity_score": float(row["ambiguity_score"]),
@@ -1349,6 +1383,24 @@ class ConsolidationStore:
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
+
+    def get_canonicals_by_ids(
+        self, canonical_ids: list[str]
+    ) -> dict[str, dict[str, Any]]:
+        """Atomically fetch authoritative canonical records for a batch of IDs."""
+        clean_ids = sorted({c for c in canonical_ids if c})
+        if not self.available() or not clean_ids:
+            return {}
+        conn = self._connect()
+        try:
+            placeholders = ",".join("?" for _ in clean_ids)
+            rows = conn.execute(
+                f"SELECT * FROM canonical_concepts WHERE canonical_id IN ({placeholders})",
+                clean_ids,
+            ).fetchall()
+            return {r["canonical_id"]: self._hydrate_canonical(r) for r in rows}
+        finally:
+            conn.close()
 
     def get_canonical_by_key(self, normalized_key: str) -> list[dict[str, Any]]:
         if not self.available():
@@ -1499,7 +1551,10 @@ class ConsolidationStore:
             rows = conn.execute(
                 """
                 SELECT s.*, c.preferred_name, c.definition AS canonical_definition,
-                       c.disciplines_json, c.supporting_papers_count, c.ambiguity_score
+                       c.disciplines_json, c.supporting_papers_count, c.ambiguity_score,
+                       c.verification_status AS canonical_verification_status,
+                       coalesce(c.lifecycle_state, 'provisional') AS canonical_lifecycle_state,
+                       c.updated_at AS canonical_updated_at
                 FROM concept_senses s
                 JOIN canonical_concepts c ON c.canonical_id = s.canonical_id
                 WHERE s.normalized_term = ? OR lower(s.term) = ?
@@ -1509,6 +1564,16 @@ class ConsolidationStore:
             ).fetchall()
             out = []
             for r in rows:
+                c_vstat = r["canonical_verification_status"]
+                c_lstate = r["canonical_lifecycle_state"]
+                c_sup = int(r["supporting_papers_count"])
+                c_rev = compute_record_revision(
+                    r["canonical_id"],
+                    r["canonical_updated_at"],
+                    c_vstat,
+                    c_lstate,
+                    str(c_sup),
+                )
                 out.append(
                     {
                         "sense_id": r["sense_id"],
@@ -1516,6 +1581,7 @@ class ConsolidationStore:
                         "normalized_term": r["normalized_term"],
                         "canonical_id": r["canonical_id"],
                         "preferred_name": r["preferred_name"],
+                        "revision_id": c_rev,
                         "discipline": r["discipline"],
                         "mechanism_summary": r["mechanism_summary"],
                         "canonical_definition": r["canonical_definition"],
@@ -1524,8 +1590,11 @@ class ConsolidationStore:
                         "related_terms": _jloads(r["related_terms_json"], []),
                         "disambiguation_clues": _jloads(r["disambiguation_clues"], []),
                         "supporting_papers": _jloads(r["supporting_papers_json"], []),
-                        "supporting_papers_count": int(r["supporting_papers_count"]),
-                        "verification_status": r["verification_status"],
+                        "supporting_papers_count": c_sup,
+                        "verification_status": c_vstat,
+                        "lifecycle_state": c_lstate,
+                        "is_active": c_lstate not in ("superseded", "rejected"),
+                        "sense_verification_status": r["verification_status"],
                     }
                 )
             return out
@@ -1610,7 +1679,11 @@ class ConsolidationStore:
         try:
             rows = conn.execute(
                 """
-                SELECT a.*, c.preferred_name, c.definition, c.disciplines_json
+                SELECT a.*, c.preferred_name, c.definition, c.disciplines_json,
+                       c.verification_status AS canonical_verification_status,
+                       coalesce(c.lifecycle_state, 'provisional') AS canonical_lifecycle_state,
+                       c.supporting_papers_count AS canonical_supporting_papers_count,
+                       c.updated_at AS canonical_updated_at
                 FROM concept_assignments a
                 JOIN canonical_concepts c ON c.canonical_id = a.canonical_id
                 WHERE a.reversible_active = 1
@@ -1633,7 +1706,23 @@ class ConsolidationStore:
                     "match_method": r["match_method"],
                     "evidence_papers": _jloads(r["evidence_papers_json"], []),
                     "creation_method": r["creation_method"],
-                    "verification_status": r["verification_status"],
+                    # Authoritative canonical state (NEVER conflated with assignment state!)
+                    "verification_status": r["canonical_verification_status"],
+                    "lifecycle_state": r["canonical_lifecycle_state"],
+                    "is_active": r["canonical_lifecycle_state"]
+                    not in ("superseded", "rejected"),
+                    "supporting_papers_count": int(
+                        r["canonical_supporting_papers_count"]
+                    ),
+                    "revision_id": compute_record_revision(
+                        r["canonical_id"],
+                        r["canonical_updated_at"],
+                        r["canonical_verification_status"],
+                        r["canonical_lifecycle_state"],
+                        str(int(r["canonical_supporting_papers_count"])),
+                    ),
+                    # Separate assignment-level verification status
+                    "assignment_verification_status": r["verification_status"],
                 }
                 for r in rows
             ]
@@ -1889,25 +1978,30 @@ class ConsolidationStore:
                         ts,
                     ),
                 )
-            # Persist additive metadata columns (origin_type, lifecycle_state, fundamentality_breakdown)
+            # Persist additive metadata columns (origin_type, lifecycle_state, fundamentality_breakdown, ranking_version)
             origin = mech.get("origin_type") or (
                 "auto_mined_candidate" if mid.startswith("mech_mined_") else "manually_seeded"
             )
             lstate = mech.get("lifecycle_state") or "current"
             breakdown = mech.get("fundamentality_breakdown")
+            rver = (
+                mech.get("ranking_version")
+                or (breakdown.get("ranking_version") if isinstance(breakdown, dict) else None)
+                or "fundamentality_v1"
+            )
             if breakdown is not None:
                 conn.execute(
                     """
                     UPDATE formal_mechanisms
-                    SET origin_type = ?, lifecycle_state = ?, fundamentality_breakdown_json = ?
+                    SET origin_type = ?, lifecycle_state = ?, fundamentality_breakdown_json = ?, ranking_version = ?
                     WHERE mechanism_id = ?
                     """,
-                    (origin, lstate, json.dumps(breakdown, ensure_ascii=False), mid),
+                    (origin, lstate, json.dumps(breakdown, ensure_ascii=False), rver, mid),
                 )
             else:
                 conn.execute(
-                    "UPDATE formal_mechanisms SET origin_type = ?, lifecycle_state = ? WHERE mechanism_id = ?",
-                    (origin, lstate, mid),
+                    "UPDATE formal_mechanisms SET origin_type = ?, lifecycle_state = ?, ranking_version = ? WHERE mechanism_id = ?",
+                    (origin, lstate, rver, mid),
                 )
             conn.commit()
             return mid
@@ -1915,8 +2009,29 @@ class ConsolidationStore:
             conn.close()
 
     def _hydrate_mechanism(self, row: sqlite3.Row) -> dict[str, Any]:
+        keys = row.keys()
+        lstate = row["lifecycle_state"] if "lifecycle_state" in keys else "current"
+        breakdown = _jloads(
+            row["fundamentality_breakdown_json"]
+            if "fundamentality_breakdown_json" in keys
+            else "{}",
+            {},
+        )
+        rver = (
+            row["ranking_version"]
+            if "ranking_version" in keys and row["ranking_version"]
+            else breakdown.get("ranking_version", "fundamentality_v1")
+        )
+        rev_id = compute_record_revision(
+            row["mechanism_id"],
+            row["updated_at"],
+            row["verification_status"],
+            lstate,
+            f"{float(row['fundamentality_score']):.4f}|{rver}",
+        )
         return {
             "mechanism_id": row["mechanism_id"],
+            "revision_id": rev_id,
             "name": row["name"],
             "aliases": _jloads(row["aliases_json"], []),
             "description": row["description"],
@@ -1939,22 +2054,16 @@ class ConsolidationStore:
             "verification_status": row["verification_status"],
             "implementation_references": _jloads(row["implementation_refs_json"], []),
             "fundamentality_score": float(row["fundamentality_score"]),
+            "ranking_version": rver,
             "origin_type": row["origin_type"]
-            if "origin_type" in row.keys()
+            if "origin_type" in keys
             else (
                 "auto_mined_candidate"
                 if str(row["mechanism_id"]).startswith("mech_mined_")
                 else "manually_seeded"
             ),
-            "lifecycle_state": row["lifecycle_state"]
-            if "lifecycle_state" in row.keys()
-            else "current",
-            "fundamentality_breakdown": _jloads(
-                row["fundamentality_breakdown_json"]
-                if "fundamentality_breakdown_json" in row.keys()
-                else "{}",
-                {},
-            ),
+            "lifecycle_state": lstate,
+            "fundamentality_breakdown": breakdown,
             "version": row["version"],
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
@@ -2005,20 +2114,25 @@ class ConsolidationStore:
             return []
         generic_mech_stops = frozenset(
             {
-                "the", "and", "for", "with", "that", "this", "from", "into", "over",
+                "the", "and", "for", "with", "that", "this", "from", "into", "over", "to",
                 "model", "models", "method", "methods", "function", "functions",
                 "neural", "network", "networks", "layer", "layers", "process",
                 "system", "systems", "mechanism", "mechanisms", "based", "learning",
                 "algorithm", "algorithms", "operation", "operations", "value", "values",
                 "input", "output", "data", "deep", "training", "inference", "approach",
-                "how", "what", "why", "does", "related", "between", "under", "using",
+                "how", "what", "why", "does", "can", "related", "between", "under", "using",
+                "scale", "scaling", "scaled", "efficient", "efficiently", "efficiency",
+                "large", "small", "fast", "slow", "high", "low", "billion", "million",
+                "edge", "edges", "node", "nodes", "problem", "performance",
             }
         )
-        raw_tokens = [
-            t.lower()
-            for t in re.findall(r"[A-Za-z0-9]+", (query or "").replace("-", " "))
-            if len(t) >= 2
-        ]
+        raw_tokens = list(
+            dict.fromkeys(
+                t.lower()
+                for t in re.findall(r"[A-Za-z0-9]+", (query or "").replace("-", " "))
+                if len(t) >= 2
+            )
+        )
         specific_tokens = [t for t in raw_tokens if t not in generic_mech_stops]
         conn = self._connect()
         try:
@@ -2081,26 +2195,26 @@ class ConsolidationStore:
                 desc_blob = m["description"].lower()
                 full_blob = f"{name_blob} {struct_blob} {desc_blob}"
 
-                # Word-boundary token hits (prevents substring false positives)
+                # Word-boundary token hits (prevents prefix/substring false positives like 'scale' -> 'scaled')
                 name_hits = sum(
                     1
                     for t in match_tokens
-                    if re.search(rf"(?<![a-z0-9]){re.escape(t)}", name_blob)
+                    if re.search(rf"(?<![a-z0-9]){re.escape(t)}s?(?![a-z0-9])", name_blob)
                 )
                 struct_hits = sum(
                     1
                     for t in match_tokens
-                    if re.search(rf"(?<![a-z0-9]){re.escape(t)}", struct_blob)
+                    if re.search(rf"(?<![a-z0-9]){re.escape(t)}s?(?![a-z0-9])", struct_blob)
                 )
                 desc_hits = sum(
                     1
                     for t in match_tokens
-                    if re.search(rf"(?<![a-z0-9]){re.escape(t)}", desc_blob)
+                    if re.search(rf"(?<![a-z0-9]){re.escape(t)}s?(?![a-z0-9])", desc_blob)
                 )
                 total_distinct = sum(
                     1
                     for t in match_tokens
-                    if re.search(rf"(?<![a-z0-9]){re.escape(t)}", full_blob)
+                    if re.search(rf"(?<![a-z0-9]){re.escape(t)}s?(?![a-z0-9])", full_blob)
                 )
                 if total_distinct == 0:
                     continue
@@ -2109,7 +2223,15 @@ class ConsolidationStore:
                 if specific_tokens and name_hits == 0 and struct_hits == 0 and desc_hits < 2:
                     continue
 
-                phrase_bonus = 2.5 if ql in name_blob else (1.2 if ql in full_blob else 0.0)
+                exact_name_or_alias = (
+                    ql == m["name"].strip().lower()
+                    or ql in {a.strip().lower() for a in m["aliases"]}
+                )
+                phrase_bonus = (
+                    4.0
+                    if exact_name_or_alias
+                    else (2.5 if ql in name_blob else (1.2 if ql in full_blob else 0.0))
+                )
                 coverage = total_distinct / float(max(1, len(match_tokens)))
                 relevance = (
                     name_hits * 1.6
@@ -2433,6 +2555,57 @@ class ConsolidationStore:
             )
             prov_unresolved = prov_total - prov_verified
 
+            # Orthogonal Section-6 provenance dimensions (explicitly non-linear)
+            dim_rows = conn.execute(
+                """
+                SELECT
+                    SUM(CASE WHEN in_sqlite = 1 THEN 1 ELSE 0 END) AS sqlite_present,
+                    SUM(CASE WHEN in_sqlite = 0 AND verification_status = 'neo4j_only' THEN 1 ELSE 0 END) AS neo4j_only_presence,
+                    SUM(CASE WHEN verified_pdf_path <> '' OR verification_status IN ('source_verified', 'source_available') THEN 1 ELSE 0 END) AS local_pdf_or_source,
+                    SUM(CASE WHEN in_ocr_cache = 1 THEN 1 ELSE 0 END) AS ocr_cache_present,
+                    SUM(CASE WHEN verified_sha256_prefix <> '' OR verification_status = 'source_verified' THEN 1 ELSE 0 END) AS sha256_verified,
+                    SUM(CASE WHEN verified_pdf_path <> '' OR in_ocr_cache = 1 OR verification_status IN ('source_verified', 'source_available') THEN 1 ELSE 0 END) AS verbatim_passage_capable,
+                    SUM(CASE WHEN in_sqlite = 1 AND verified_pdf_path = '' AND in_ocr_cache = 0 AND verification_status NOT IN ('source_verified', 'source_available') THEN 1 ELSE 0 END) AS extracted_sections_only
+                FROM provenance_records
+                """
+            ).fetchone()
+            prov_dimensions = {
+                "semantics_note": "Independent orthogonal dimensions; documents do not follow a single linear provenance lifecycle.",
+                "consolidation_processing_state": {
+                    "consolidated": completed_papers,
+                    "awaiting_consolidation": (
+                        max(0, int(total_source_papers) - completed_papers)
+                        if total_source_papers is not None
+                        else pending_papers
+                    ),
+                    "failed": failed_papers,
+                },
+                "document_store_presence": {
+                    "sqlite_present": int(dim_rows["sqlite_present"] or 0),
+                    "neo4j_only": int(dim_rows["neo4j_only_presence"] or 0),
+                },
+                "original_source_availability": {
+                    "local_pdf_or_source_accessible": int(dim_rows["local_pdf_or_source"] or 0),
+                    "ocr_cache_present": int(dim_rows["ocr_cache_present"] or 0),
+                    "no_local_original_source": max(
+                        0,
+                        prov_total
+                        - int(dim_rows["verbatim_passage_capable"] or 0),
+                    ),
+                },
+                "source_identity_verification": {
+                    "sha256_verified": int(dim_rows["sha256_verified"] or 0),
+                    "unhashed_or_unverified": max(
+                        0, prov_total - int(dim_rows["sha256_verified"] or 0)
+                    ),
+                },
+                "passage_retrieval_capability": {
+                    "verbatim_pdf_or_ocr": int(dim_rows["verbatim_passage_capable"] or 0),
+                    "extracted_sections_only": int(dim_rows["extracted_sections_only"] or 0),
+                    "unavailable_neo4j_only": int(dim_rows["neo4j_only_presence"] or 0),
+                },
+            }
+
             cc_total = conn.execute(
                 "SELECT COUNT(*) FROM canonical_concepts"
             ).fetchone()[0]
@@ -2468,6 +2641,12 @@ class ConsolidationStore:
                 r["lifecycle_state"]: int(r["cnt"])
                 for r in conn.execute(
                     "SELECT coalesce(lifecycle_state, 'current') AS lifecycle_state, COUNT(*) AS cnt FROM formal_mechanisms GROUP BY lifecycle_state"
+                ).fetchall()
+            }
+            mech_by_ranking_ver = {
+                r["ranking_version"]: int(r["cnt"])
+                for r in conn.execute(
+                    "SELECT coalesce(ranking_version, 'fundamentality_v1') AS ranking_version, COUNT(*) AS cnt FROM formal_mechanisms WHERE lifecycle_state NOT IN ('rejected', 'superseded') GROUP BY ranking_version"
                 ).fetchall()
             }
             expr_total = conn.execute(
@@ -2541,12 +2720,17 @@ class ConsolidationStore:
                     c_types,
                 ).fetchall()
             }
-            conflicts_verified = conn.execute(
-                f"SELECT COUNT(*) FROM scientific_relationships WHERE rel_type IN ({c_ph}) AND creation_method IN ('symbolically_verified', 'computationally_tested', 'human_reviewed')",
+            conflicts_verified_math = conn.execute(
+                f"SELECT COUNT(*) FROM scientific_relationships WHERE rel_type IN ({c_ph}) AND creation_method IN ('symbolically_verified', 'computationally_tested')",
                 c_types,
             ).fetchone()[0]
+            conflicts_verified_emp = conn.execute(
+                f"SELECT COUNT(*) FROM scientific_relationships WHERE rel_type IN ({c_ph}) AND creation_method = 'human_reviewed'",
+                c_types,
+            ).fetchone()[0]
+            conflicts_verified = int(conflicts_verified_math) + int(conflicts_verified_emp)
             conflicts_total = sum(conflicts_by_type.values())
-            conflicts_candidates = max(0, conflicts_total - int(conflicts_verified))
+            conflicts_candidates = max(0, conflicts_total - conflicts_verified)
 
             epist_total = conn.execute(
                 "SELECT COUNT(*) FROM epistemic_classifications"
@@ -2588,6 +2772,7 @@ class ConsolidationStore:
                     if prov_total
                     else 0.0,
                     "by_status": prov_counts,
+                    "dimensions": prov_dimensions,
                 },
                 "concepts": {
                     "canonical_concepts": int(cc_total),
@@ -2606,6 +2791,8 @@ class ConsolidationStore:
                     "formal_mechanisms": int(mech_total),
                     "by_origin": mech_by_origin,
                     "by_lifecycle": mech_by_lifecycle,
+                    "current_ranking_version": FUNDAMENTALITY_RANKING_VERSION,
+                    "ranking_versions": mech_by_ranking_ver,
                     "math_expressions_total": int(expr_total),
                     "math_expressions_parsed": int(expr_parsed),
                 },
@@ -2619,6 +2806,8 @@ class ConsolidationStore:
                     "total_conflict_edges": int(conflicts_total),
                     "conflict_candidates": int(conflicts_candidates),
                     "verified_conflicts": int(conflicts_verified),
+                    "verified_mathematical_properties": int(conflicts_verified_math),
+                    "verified_empirical_conflicts": int(conflicts_verified_emp),
                     "by_conflict_type": conflicts_by_type,
                 },
                 "integrity": {
@@ -3079,6 +3268,45 @@ class ConsolidationStore:
             )
             conn.commit()
             return cid
+        finally:
+            conn.close()
+
+    def get_claims_by_ids(self, claim_ids: list[str]) -> dict[str, dict[str, Any]]:
+        clean = sorted({c for c in claim_ids if c})
+        if not self.available() or not clean:
+            return {}
+        conn = self._connect()
+        try:
+            ph = ",".join("?" for _ in clean)
+            rows = conn.execute(
+                f"SELECT * FROM scientific_claims WHERE claim_id IN ({ph})",
+                clean,
+            ).fetchall()
+            out: dict[str, dict[str, Any]] = {}
+            for r in rows:
+                out[r["claim_id"]] = {
+                    "claim_id": r["claim_id"],
+                    "paper_hash": r["paper_hash"],
+                    "paper_name": r["paper_name"],
+                    "subject": r["subject"],
+                    "predicate": r["predicate"],
+                    "object_outcome": r["object_outcome"],
+                    "quantitative_value": r["quantitative_value"],
+                    "units": r["units"],
+                    "environment_or_population": r["environment_or_population"],
+                    "assumptions": _jloads(r["assumptions_json"], []),
+                    "applicability_conditions": _jloads(r["applicability_conditions"], []),
+                    "comparator": r["comparator"],
+                    "methodology": r["methodology"],
+                    "math_spec": _jloads(r["math_spec_json"], {}),
+                    "source_passage": r["source_passage"],
+                    "epistemic_class": r["epistemic_class"],
+                    "verification_status": r["verification_status"],
+                    "lifecycle_state": r["lifecycle_state"],
+                }
+            return out
+        except sqlite3.OperationalError:
+            return {}
         finally:
             conn.close()
 

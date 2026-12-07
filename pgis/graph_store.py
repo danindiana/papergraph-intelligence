@@ -156,6 +156,39 @@ def _extract_informative_tokens(text: str) -> tuple[set[str], set[str]]:
     return specific, all_toks
 
 
+_GRAMMAR_STOPS = frozenset(
+    {"the", "of", "and", "in", "on", "for", "to", "a", "an", "by", "with", "from", "at", "as", "or"}
+)
+
+
+def _candidate_matches_query_sense(query: str, candidate_name: str) -> bool:
+    """Reject false-friend concept substitutions (e.g. 'Neural Network Operations' -> 'Network Operations Space').
+
+    Requires preserving distinguishing content words from the requested concept name.
+    """
+    ql = (query or "").strip().lower()
+    cl = (candidate_name or "").strip().lower()
+    if not ql or not cl:
+        return False
+    if ql == cl or ql in cl:
+        return True
+    q_toks = [t for t in re.findall(r"[a-z0-9]+", ql) if len(t) >= 2 and t not in _GRAMMAR_STOPS]
+    c_toks = set(re.findall(r"[a-z0-9]+", cl))
+    if not q_toks:
+        return False
+    if len(q_toks) == 1:
+        return q_toks[0] in c_toks
+    hits = [t for t in q_toks if t in c_toks]
+    # Require >= 2/3 token overlap AND require the first (modifier/domain) token to survive
+    # so e.g. dropping "neural" from "neural network operations" -> "network operations space" is rejected!
+    needed = max(2, int((len(q_toks) * 2 + 2) // 3))
+    if len(hits) < needed:
+        return False
+    if q_toks[0] not in c_toks:
+        return False
+    return True
+
+
 def _passes_evidence_specificity(
     query: str, candidate_text: str, *, forensic_mode: bool = False
 ) -> bool:
@@ -730,6 +763,7 @@ class GraphStore:
         if seed.get("suppressed_hub"):
             return {
                 "found": False,
+                "abstained": True,
                 "suppressed_hub": True,
                 "query": concept,
                 "retrieval_mode": "scientific_default",
@@ -738,10 +772,27 @@ class GraphStore:
                     "degree": int(seed.get("degree") or 0),
                     "reason": seed.get("reason", "lexical_hub"),
                 },
+                "disambiguation_candidates": seed.get("disambiguation_candidates") or [],
                 "error": (
                     f"Concept '{seed['name']}' is suppressed in default scientific retrieval mode "
                     f"(reason={seed.get('reason')}, degree={seed.get('degree')}) to prevent legacy "
-                    "lexical super-hub pollution. Pass forensic_mode=true to inspect raw legacy connectivity."
+                    "lexical super-hub pollution. PGIS abstained instead of substituting an unrelated "
+                    "approximate match; inspect `disambiguation_candidates` / `disambiguation.candidate_senses`, "
+                    "refine to a specific scientific mechanism, or pass forensic_mode=true for raw legacy connectivity."
+                ),
+            }
+        if seed.get("abstained"):
+            return {
+                "found": False,
+                "abstained": True,
+                "suppressed_hub": False,
+                "query": concept,
+                "retrieval_mode": "scientific_default",
+                "disambiguation_candidates": seed.get("disambiguation_candidates") or [],
+                "error": (
+                    f"Could not resolve '{concept}' to a sufficiently relevant non-hub concept "
+                    f"(reason={seed.get('reason', 'insufficient_match')}). PGIS abstained rather than "
+                    "silently substituting an unrelated approximate concept."
                 ),
             }
 
@@ -816,7 +867,7 @@ class GraphStore:
                        coalesce(other.definition, '') AS definition,
                        CASE WHEN startNode(r) = c THEN 'outgoing_REFERS_TO' ELSE 'incoming_REFERS_TO' END AS direction,
                        'inferred_lexical_link' AS edge_provenance,
-                       coalesce(r.algo_version, 'legacy_substring') AS lexical_algo_version,
+                       CASE WHEN 'algo_version' IN keys(r) THEN r.algo_version ELSE 'legacy_substring' END AS lexical_algo_version,
                        COUNT { (other)<-[:DEFINES]-(:Paper) } AS paper_count,
                        COUNT { (other)--() } AS total_degree
                 ORDER BY (CASE WHEN lexical_algo_version = 'lexical_v2' THEN 1 ELSE 0 END) DESC, paper_count DESC
@@ -982,16 +1033,18 @@ class GraphStore:
                 return row
             suppressed_exact = {
                 "suppressed_hub": True,
+                "abstained": True,
                 "name": row["name"],
                 "degree": deg,
                 "reason": reason or f"high_degree_hub:{deg}",
+                "disambiguation_candidates": [],
             }
 
         if self._has_ft("pgis_concept_ft"):
             lq = sanitize_lucene_query(raw)
             rows = self._run_read(
                 """
-                CALL db.index.fulltext.queryNodes('pgis_concept_ft', $q, {limit: 20})
+                CALL db.index.fulltext.queryNodes('pgis_concept_ft', $q, {limit: 25})
                 YIELD node AS c, score
                 WHERE c.name IS NOT NULL AND size(trim(c.name)) >= 2
                 RETURN c.name AS name,
@@ -999,27 +1052,61 @@ class GraphStore:
                        COUNT { (c)--() } AS degree,
                        score
                 ORDER BY (CASE WHEN toLower(c.name) = toLower($raw) THEN 1 ELSE 0 END) DESC, score DESC
-                LIMIT 20
+                LIMIT 25
                 """,
                 {"q": lq, "raw": raw},
             )
+            relevant_candidates: list[dict[str, Any]] = []
             for row in rows:
                 deg = int(row.get("degree") or 0)
                 noisy, reason = is_lexical_noise(row["name"], degree=deg)
+                is_exact_ci = row["name"].strip().lower() == raw.lower()
                 if forensic_mode:
                     return row
-                if noisy:
-                    if row["name"].strip().lower() == raw.lower() and suppressed_exact is None:
+                if is_exact_ci and (noisy or deg > max(hub_cap, 1000)):
+                    if suppressed_exact is None:
                         suppressed_exact = {
                             "suppressed_hub": True,
+                            "abstained": True,
                             "name": row["name"],
                             "degree": deg,
-                            "reason": reason,
+                            "reason": reason or f"high_degree_hub:{deg}",
+                            "disambiguation_candidates": [],
                         }
                     continue
-                if deg > max(hub_cap, 1000) and row["name"].strip().lower() != raw.lower():
+                if noisy or deg > max(hub_cap, 1000):
                     continue
-                return row
+                if _candidate_matches_query_sense(raw, row["name"]):
+                    relevant_candidates.append(
+                        {
+                            "name": row["name"],
+                            "definition": (row.get("definition") or "")[:200],
+                            "degree": deg,
+                            "score": round(float(row.get("score") or 0.0), 3),
+                        }
+                    )
+
+            # Rule 1: If the requested exact concept was a suppressed hub, NEVER silently
+            # substitute another node — report suppression + strictly relevant candidates!
+            if suppressed_exact is not None:
+                suppressed_exact["disambiguation_candidates"] = relevant_candidates[:6]
+                return suppressed_exact
+
+            # Rule 2: Only resolve to a fulltext candidate if it preserves the requested scientific sense
+            if relevant_candidates:
+                top_name = relevant_candidates[0]["name"]
+                for row in rows:
+                    if row["name"] == top_name:
+                        return row
+
+            # Rule 3: Abstain cleanly rather than silently substituting a false-friend concept
+            if rows:
+                return {
+                    "abstained": True,
+                    "suppressed_hub": False,
+                    "reason": "no_sense_compatible_concept_match",
+                    "disambiguation_candidates": [],
+                }
         return suppressed_exact
 
     # ── Scientific Evidence (Theorems, Algorithms, Code, Concepts) ───────────
@@ -1183,15 +1270,30 @@ class GraphStore:
             sup = src_node if (src_node and src_node.get("suppressed_hub")) else tgt_node
             return {
                 "found": False,
+                "abstained": True,
                 "suppressed_hub": True,
                 "retrieval_mode": "scientific_default",
                 "source": source,
                 "target": target,
                 "connections": [],
+                "disambiguation_candidates": sup.get("disambiguation_candidates") or [],
                 "note": (
                     f"Endpoint '{sup['name']}' is a suppressed lexical hub (reason={sup.get('reason')}, "
                     f"degree={sup.get('degree')}). Pass forensic_mode=true to inspect raw legacy paths."
                 ),
+            }
+        if (src_node and src_node.get("abstained")) or (
+            tgt_node and tgt_node.get("abstained")
+        ):
+            return {
+                "found": False,
+                "abstained": True,
+                "suppressed_hub": False,
+                "retrieval_mode": "scientific_default",
+                "source": source,
+                "target": target,
+                "connections": [],
+                "note": "Could not resolve one or both endpoints without false-friend substitution.",
             }
 
         # Also support paper hash / paper name endpoints

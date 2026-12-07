@@ -57,6 +57,12 @@ class KnowledgeIntegrityAuditor:
             limit=limit_per_category
         )
         for c in contaminated:
+            groups_cnt = len(
+                c.get("distinct_expansions")
+                or c.get("incompatible_groups")
+                or c.get("incompatible_entities")
+                or []
+            )
             self.store.enqueue_audit(
                 priority=1,
                 audit_category="incompatible_acronym_expansions",
@@ -64,7 +70,7 @@ class KnowledgeIntegrityAuditor:
                 target_id=c["canonical_id"],
                 summary=(
                     f"Contaminated cluster '{c['preferred_name']}' mixes "
-                    f"{len(c['incompatible_groups'])} incompatible expansion groups"
+                    f"{groups_cnt} incompatible expansion group(s)"
                 ),
                 details=c,
             )

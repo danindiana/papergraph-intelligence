@@ -14,13 +14,19 @@ Implements Sections 10, 11, 13, and 17:
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
+from paper_consolidator import FUNDAMENTALITY_RANKING_VERSION
 from paper_consolidator.config import ConsolidatorConfig
 from paper_consolidator.math_norm import (
     normalize_math_expression,
+    verify_binary_softmax_ddm_choice_correspondence,
+    verify_iia_softmax_vs_context_divisive,
+    verify_noisy_logistic_normal_boundaries,
     verify_symbolic_mapping,
+    verify_translation_invariance_softmax_vs_divisive,
 )
 from paper_consolidator.ontology_loader import load_yaml_list
 from paper_consolidator.store import ConsolidationStore, stable_id
@@ -319,7 +325,8 @@ def compute_fundamentality_with_breakdown(
     effective_support = max(0, int(confirmed_supporting)) + 0.25 * max(
         0, int(provisional_supporting)
     )
-    r = min(1.0, effective_support / 10.0)
+    # Continuous log-scaled reusability reduces artificial integer ties while remaining bounded in [0, 1]
+    r = min(1.0, math.log1p(effective_support) / math.log1p(25.0))
     v_map = {
         "symbolically_verified": 1.0,
         "verified_conditional": 0.85,
@@ -339,6 +346,8 @@ def compute_fundamentality_with_breakdown(
     )
     final_score = round(max(0.0, min(1.0, score)), 4)
     breakdown = {
+        "ranking_version": FUNDAMENTALITY_RANKING_VERSION,
+        "comparable_only_within_version": True,
         "score": final_score,
         "components": {
             "domain_diversity_D": round(d, 4),
@@ -346,6 +355,13 @@ def compute_fundamentality_with_breakdown(
             "reusability_R": round(r, 4),
             "verification_V": round(v, 4),
             "ambiguity_penalty_A": round(a, 4),
+        },
+        "weighted_contributions": {
+            "domain_diversity": round(cfg.w_domain_diversity * d, 4),
+            "compositional": round(cfg.w_compositional * c, 4),
+            "reusability": round(cfg.w_reusability * r, 4),
+            "verification": round(cfg.w_verification * v, 4),
+            "ambiguity_penalty": round(-cfg.w_ambiguity_penalty * a, 4),
         },
         "weights": {
             "w_domain_diversity": cfg.w_domain_diversity,
@@ -357,10 +373,17 @@ def compute_fundamentality_with_breakdown(
         "support_accounting": {
             "confirmed_supporting_sources": max(0, int(confirmed_supporting)),
             "provisional_supporting_sources": max(0, int(provisional_supporting)),
+            "effective_support": round(effective_support, 3),
+            "provisional_discount_multiplier": 0.25,
             "verified_domains": v_doms,
             "candidate_domains": c_doms,
+            "operations_count": len(computational_operations),
         },
-        "notice": "Experimental retrieval ranking heuristic; NOT an objective measure of scientific truth.",
+        "notice": (
+            f"Experimental retrieval ranking heuristic ({FUNDAMENTALITY_RANKING_VERSION}); "
+            "NOT an objective measure of scientific truth. Do NOT compare scores across "
+            "different ranking_version releases as though on an invariant scale."
+        ),
     }
     return final_score, breakdown
 
@@ -943,6 +966,132 @@ class MechanismEngine:
                     "prim_function_composition",
                 ],
             },
+            {
+                "mechanism_id": "mech_divisive_normalization",
+                "name": "Context-Dependent Divisive Normalization",
+                "aliases": [
+                    "Divisive Normalization",
+                    "Canonical Divisive Normalization",
+                    "Uncentered L1 Divisive Normalization",
+                ],
+                "description": (
+                    "Canonical neural and choice-theoretic normalization scaling each nonnegative drive x_i "
+                    "by a context-dependent pool sum plus semi-saturation constant sigma: r_i = x_i / (sigma + sum_j w_j x_j)."
+                ),
+                "canonical_concept_id": stable_id("cc", "divisive normalization"),
+                "input_types": [
+                    "nonnegative_drive_vector x in R_>=0^n",
+                    "semi_saturation sigma >= 0",
+                    "pool_weights w in R_>0^n",
+                ],
+                "output_types": ["normalized_response r in [0, 1]^n"],
+                "parameters": [
+                    {"name": "sigma", "domain": "R_>=0", "role": "semi-saturation constant"},
+                    {"name": "w_j", "domain": "R_>0", "role": "context pool weights"},
+                ],
+                "equations": [r"r_i = \frac{x_i}{\sigma + \sum_j w_j x_j}"],
+                "assumptions": [
+                    "Nonnegative driving inputs x_i >= 0 and positive denominator sigma + sum_j w_j x_j > 0",
+                    "NOT translation-invariant under uniform additive shifts x_i -> x_i + c (for c != 0, heterogeneous x)",
+                    "Breaks scale invariance whenever semi-saturation sigma > 0",
+                ],
+                "constraints": ["x_i >= 0", "sigma >= 0", "sigma + sum_j w_j x_j > 0"],
+                "invariants": [
+                    "Bounded output 0 <= r_i <= 1 when w_i >= 1",
+                    "Sublinear saturation as driving pool grows",
+                ],
+                "computational_operations": [
+                    "weighted_context_pool_summation",
+                    "semi_saturation_addition",
+                    "elementwise_division",
+                ],
+                "composition_graph": {
+                    "kind": "sequential_dag",
+                    "nodes": [
+                        {"id": "n1", "primitive": "prim_weighted_aggregation", "op": "D = sigma + sum_j w_j x_j"},
+                        {"id": "n2", "primitive": "prim_normalization", "op": "r_i = x_i / D"},
+                    ],
+                    "edges": [{"from": "n1", "to": "n2", "data": "context_denominator"}],
+                },
+                "complexity": "O(n) per normalization pool",
+                "applicable_domains": [
+                    "computational_neuroscience",
+                    "decision_theory",
+                    "machine_learning",
+                ],
+                "known_limitations": [
+                    "Not invariant to additive shifts of inputs (unlike ordinary softmax)",
+                    "Channel-specific semi-saturation breaks Independence of Irrelevant Alternatives (IIA)",
+                ],
+                "verification_status": "verified_conditional",
+                "primitives": [
+                    "prim_weighted_aggregation",
+                    "prim_normalization",
+                ],
+            },
+            {
+                "mechanism_id": "mech_logistic_normal",
+                "name": "Noisy Logistic-Normal Simplex Mechanism",
+                "aliases": [
+                    "Logistic-Normal Distribution",
+                    "Noisy Logit Softmax",
+                    "Gaussian Logit Softmax",
+                ],
+                "description": (
+                    "Stochastic simplex mechanism mapping Gaussian-perturbed logits z ~ N(mu, Sigma) "
+                    "through softmax y = softmax(z); captures correlated option noise and variance-induced "
+                    "probability attenuation relative to deterministic softmax(mu)."
+                ),
+                "canonical_concept_id": stable_id("cc", "logistic normal distribution"),
+                "input_types": ["mean_logit_vector mu in R^n", "covariance Sigma in S_+^n"],
+                "output_types": ["random_probability_vector y in Delta^(n-1)"],
+                "parameters": [
+                    {"name": "mu", "domain": "R^n", "role": "mean logit vector"},
+                    {"name": "Sigma", "domain": "S_+^n", "role": "logit noise covariance"},
+                ],
+                "equations": [
+                    r"z \sim \mathcal{N}(\mu, \Sigma), \quad y_i = \frac{\exp(z_i)}{\sum_j \exp(z_j)}"
+                ],
+                "assumptions": [
+                    "Latent logits follow multivariate Gaussian distribution z ~ N(mu, Sigma)",
+                    "Expectation E[softmax(z)] != softmax(mu) in general due to nonlinear Jensen curvature",
+                    "Temperature-rescaled probit/MacKay approximation applies only to restricted isotropic/scalar variance families",
+                ],
+                "constraints": ["Sigma positive semidefinite"],
+                "invariants": [
+                    "Samplewise simplex membership y_i > 0, sum_i y_i = 1",
+                    "Recovers deterministic softmax(mu) in the zero-variance limit Sigma -> 0",
+                ],
+                "computational_operations": [
+                    "gaussian_logit_sampling",
+                    "softmax_exponential_normalization",
+                    "monte_carlo_or_quadrature_expectation",
+                ],
+                "composition_graph": {
+                    "kind": "sequential_dag",
+                    "nodes": [
+                        {"id": "n1", "primitive": "prim_sampling", "op": "z ~ N(mu, Sigma)"},
+                        {"id": "n2", "primitive": "prim_exponential_family_norm", "op": "y = softmax(z)"},
+                    ],
+                    "edges": [{"from": "n1", "to": "n2", "data": "noisy_logits"}],
+                },
+                "complexity": "O(n) per sample; expectation analytically intractable in closed form",
+                "applicable_domains": [
+                    "statistics",
+                    "machine_learning",
+                    "decision_theory",
+                ],
+                "known_limitations": [
+                    "No closed-form analytic expectation E[softmax(z)] for general Sigma",
+                    "Unrescaled softmax(mu) diverges substantially from E[softmax(z)] at moderate/high logit variance",
+                ],
+                "verification_status": "computationally_tested",
+                "primitives": [
+                    "prim_sampling",
+                    "prim_exponential_family_norm",
+                    "prim_approximation",
+                ],
+            },
         ]
 
         # Persist mechanisms, normalized math expressions, dependencies, and INSTANTIATES_PRIMITIVE links
@@ -959,10 +1108,15 @@ class MechanismEngine:
             )
             m["fundamentality_score"] = score
             m["fundamentality_breakdown"] = breakdown
+            m["ranking_version"] = FUNDAMENTALITY_RANKING_VERSION
             m["origin_type"] = (
                 "symbolically_verified"
                 if m["verification_status"] == "symbolically_verified"
-                else "manually_seeded"
+                else (
+                    "computationally_tested"
+                    if m["verification_status"] == "computationally_tested"
+                    else "manually_seeded"
+                )
             )
             mid = self.store.upsert_mechanism(m)
             if m.get("canonical_concept_id"):
@@ -1109,11 +1263,277 @@ class MechanismEngine:
             }
         )
 
+        # Deterministic Section-4 Narrowly Scoped Mathematical Property Verifications
+        math_verifications = self.verify_and_record_narrow_math_properties()
+
         return {
             "primitives_seeded": len(SEED_SCIENTIFIC_PRIMITIVES),
             "mechanisms_seeded": len(mechanisms),
             "softmax_boltzmann_sympy_verified": sym_verified,
             "sympy_check": sym_check,
+            "narrow_math_verifications": math_verifications,
+        }
+
+    def verify_and_record_narrow_math_properties(
+        self,
+        *,
+        corpus_papers: dict[str, list[str]] | None = None,
+    ) -> dict[str, Any]:
+        """Run deterministic symbolic/computational verifications for narrowly scoped
+        mathematical relationships (Section 4) and persist them with explicit scope boundaries.
+
+        Distinguishes symbolically/computationally verified mathematical properties from
+        empirical contradictions — never manufactures direct empirical conflicts.
+        """
+        cp = corpus_papers or {}
+        ti = verify_translation_invariance_softmax_vs_divisive()
+        iia = verify_iia_softmax_vs_context_divisive()
+        ddm = verify_binary_softmax_ddm_choice_correspondence()
+        ln = verify_noisy_logistic_normal_boundaries()
+
+        recorded = 0
+        # 1. Translation invariance: Softmax vs Uncentered L1 Divisive Normalization
+        if ti["verified"]:
+            self.store.upsert_relationship(
+                {
+                    "rel_type": "COUNTEREXAMPLE_TO",
+                    "source_type": "FormalMechanism",
+                    "source_id": "mech_divisive_normalization",
+                    "target_type": "FormalMechanism",
+                    "target_id": "mech_exp_family_softmax",
+                    "conditions": ti["assumptions"]
+                    + ["epistemic_category:symbolically_verified_property"],
+                    "preserved_invariants": [
+                        "Ordinary softmax satisfies exact additive shift invariance (residual=0)"
+                    ],
+                    "failure_conditions": [
+                        ti["scope_boundary"],
+                        f"Deterministic counterexample at x=(1,3), c=1: unshifted={ti['counterexample']['unshifted_value']} vs shifted={ti['counterexample']['shifted_value']} (delta={ti['counterexample']['difference']})",
+                    ],
+                    "derivation": (
+                        "[symbolically_verified_property — mathematical invariance contrast, NOT an empirical contradiction] "
+                        f"SymPy proves softmax(z+c)-softmax(z) == {ti['softmax_shift_residual']}, whereas "
+                        f"uncentered L1 divisive normalization shift residual == {ti['divisive_shift_residual']} != 0."
+                    ),
+                    "supporting_papers": cp.get("divisive_normalization", []),
+                    "creation_method": "symbolically_verified",
+                    "verification_status": "symbolically_verified",
+                    "verification_method": ti["verification_method"],
+                }
+            )
+            recorded += 1
+
+        # 2. Context-dependent divisive normalization vs ordinary softmax (IIA / scale sensitivity)
+        if iia["verified"]:
+            self.store.upsert_relationship(
+                {
+                    "rel_type": "INCOMPATIBLE_ASSUMPTIONS",
+                    "source_type": "FormalMechanism",
+                    "source_id": "mech_divisive_normalization",
+                    "target_type": "FormalMechanism",
+                    "target_id": "mech_exp_family_softmax",
+                    "conditions": iia["assumptions"]
+                    + ["epistemic_category:symbolically_verified_property"],
+                    "preserved_invariants": [
+                        f"Softmax ratio p1/p2 = {iia['softmax_ratio']} has d/dz3 = {iia['d_softmax_ratio_dz3']} (IIA)"
+                    ],
+                    "failure_conditions": [
+                        iia["scope_boundary"],
+                        f"Heterogeneous semi-saturation d(r1/r2)/dx3 = {iia['d_heterogeneous_divisive_ratio_dx3']}",
+                    ],
+                    "derivation": (
+                        "[symbolically_verified_property — mathematical assumption contrast, NOT an empirical contradiction] "
+                        "Ordinary softmax enforces strict Independence of Irrelevant Alternatives (IIA), whereas "
+                        "context-dependent divisive normalization introduces semi-saturation scale dependence and "
+                        "context-pool coupling (breaking IIA under channel-specific semi-saturation)."
+                    ),
+                    "supporting_papers": cp.get("divisive_normalization", []),
+                    "creation_method": "symbolically_verified",
+                    "verification_status": "symbolically_verified",
+                    "verification_method": iia["verification_method"],
+                }
+            )
+            recorded += 1
+
+        # 3. Exact binary Softmax <-> unbiased symmetric DDM eventual-choice correspondence + strict boundary
+        if ddm["verified"]:
+            self.store.upsert_relationship(
+                {
+                    "rel_type": "MATHEMATICALLY_EQUIVALENT_TO",
+                    "source_type": "FormalMechanism",
+                    "source_id": "mech_exp_family_softmax",
+                    "target_type": "FormalMechanism",
+                    "target_id": "mech_drift_diffusion_decision",
+                    "conditions": ddm["assumptions"]
+                    + ["epistemic_category:symbolically_verified_property"],
+                    "parameter_mapping": {
+                        "(z1 - z2) / T": "2 * v * a / s^2",
+                    },
+                    "preserved_invariants": [
+                        "Exact marginal eventual-choice probability P(upper) = 1 / (1 + exp(-2va/s^2))"
+                    ],
+                    "failure_conditions": [
+                        ddm["scope_boundary"],
+                        f"Biased start point z0=3a/4 produces nonzero gap: {ddm['biased_start_point_gap_example']}",
+                    ],
+                    "derivation": (
+                        "[symbolically_verified_property] Substituting (z1-z2)/T = 2*v*a/s^2 into binary softmax "
+                        f"recovers the unbiased symmetric DDM upper-boundary absorption probability with SymPy residual = {ddm['residual']}."
+                    ),
+                    "supporting_papers": cp.get("drift_diffusion", []),
+                    "creation_method": "symbolically_verified",
+                    "verification_status": "symbolically_verified",
+                    "verification_method": ddm["verification_method"],
+                }
+            )
+            self.store.upsert_relationship(
+                {
+                    "rel_type": "LIMITS_APPLICABILITY_OF",
+                    "source_type": "FormalMechanism",
+                    "source_id": "mech_drift_diffusion_decision",
+                    "target_type": "FormalMechanism",
+                    "target_id": "mech_exp_family_softmax",
+                    "conditions": ddm["assumptions"]
+                    + ["epistemic_category:symbolically_verified_property"],
+                    "failure_conditions": [ddm["scope_boundary"]],
+                    "derivation": (
+                        "[symbolically_verified_property — mathematical scope boundary, NOT an empirical contradiction] "
+                        "Binary Softmax <-> DDM equivalence is restricted strictly to unbiased starting point z_0=a/2, "
+                        "fixed boundaries, constant drift, and marginal choice probabilities (excluding reaction times)."
+                    ),
+                    "supporting_papers": cp.get("drift_diffusion", []),
+                    "creation_method": "symbolically_verified",
+                    "verification_status": "symbolically_verified",
+                    "verification_method": ddm["verification_method"],
+                }
+            )
+            recorded += 2
+
+        # 4. Noisy Logistic-Normal correspondence boundaries under restricted mapping families
+        if ln["verified"]:
+            self.store.upsert_relationship(
+                {
+                    "rel_type": "APPROXIMATES_UNDER",
+                    "source_type": "FormalMechanism",
+                    "source_id": "mech_logistic_normal",
+                    "target_type": "FormalMechanism",
+                    "target_id": "mech_exp_family_softmax",
+                    "conditions": ln["assumptions"]
+                    + [
+                        "epistemic_category:computationally_tested_property",
+                        "Small-variance limit sigma -> 0 or MacKay temperature rescaling T_eff = sqrt(1 + pi*sigma^2/8)",
+                    ],
+                    "failure_conditions": [
+                        ln["scope_boundary"],
+                        f"At delta_mu=2.0, sigma=1.5: deterministic softmax={ln['deterministic_softmax']} vs E[logistic-normal]={ln['expected_logistic_normal_large_sigma']} (abs error={ln['abs_error_unrescaled_large_sigma']})",
+                    ],
+                    "derivation": (
+                        "[computationally_tested_property — deterministic quadrature boundary, NOT an empirical contradiction] "
+                        f"11-point Gauss-Hermite quadrature verifies small-sigma error={ln['abs_error_unrescaled_small_sigma']} "
+                        f"vs large-sigma unrescaled error={ln['abs_error_unrescaled_large_sigma']} "
+                        f"(reduced to {ln['abs_error_mackay_rescaled_large_sigma']} under MacKay temperature rescaling)."
+                    ),
+                    "supporting_papers": cp.get("logistic_normal", []),
+                    "creation_method": "computationally_tested",
+                    "verification_status": "computationally_tested",
+                    "verification_method": ln["verification_method"],
+                }
+            )
+            self.store.upsert_relationship(
+                {
+                    "rel_type": "LIMITS_APPLICABILITY_OF",
+                    "source_type": "FormalMechanism",
+                    "source_id": "mech_logistic_normal",
+                    "target_type": "FormalMechanism",
+                    "target_id": "mech_exp_family_softmax",
+                    "conditions": ln["assumptions"]
+                    + ["epistemic_category:computationally_tested_property"],
+                    "failure_conditions": [ln["scope_boundary"]],
+                    "derivation": (
+                        "[computationally_tested_property — mathematical approximation boundary] "
+                        "Unrescaled softmax(E[z]) does not equal E[softmax(z)] for noisy logistic-normal logits "
+                        "outside the small-variance regime or explicitly rescaled isotropic families."
+                    ),
+                    "supporting_papers": cp.get("logistic_normal", []),
+                    "creation_method": "computationally_tested",
+                    "verification_status": "computationally_tested",
+                    "verification_method": ln["verification_method"],
+                }
+            )
+            recorded += 2
+
+        return {
+            "recorded_relationships": recorded,
+            "translation_invariance_verified": ti["verified"],
+            "iia_context_divisive_verified": iia["verified"],
+            "binary_softmax_ddm_verified": ddm["verified"],
+            "noisy_logistic_normal_verified": ln["verified"],
+        }
+
+    def recompute_all_fundamentality(self) -> dict[str, Any]:
+        """Migrate all active FormalMechanisms onto the current FUNDAMENTALITY_RANKING_VERSION
+        so incompatible ranking versions are never mixed side-by-side.
+        """
+        if not self.store.available():
+            return {"recomputed": 0, "ranking_version": FUNDAMENTALITY_RANKING_VERSION}
+        conn = self.store._connect()
+        try:
+            rows = conn.execute(
+                "SELECT * FROM formal_mechanisms WHERE coalesce(lifecycle_state, 'current') NOT IN ('rejected', 'superseded')"
+            ).fetchall()
+        finally:
+            conn.close()
+
+        recomputed = 0
+        scores: list[float] = []
+        with self.store.transaction():
+            for r in rows:
+                m = self.store._hydrate_mechanism(r)
+                cc = (
+                    self.store.get_canonical_by_id(m["canonical_concept_id"])
+                    if m.get("canonical_concept_id")
+                    else None
+                )
+                is_verified = m["verification_status"] in (
+                    "symbolically_verified",
+                    "verified_conditional",
+                    "computationally_tested",
+                )
+                sup_cnt = (
+                    cc["supporting_papers_count"]
+                    if cc
+                    else max(len(m["source_entities"]), 2 if is_verified else 1)
+                )
+                confirmed_sup = sup_cnt if is_verified else 0
+                provisional_sup = 0 if is_verified else sup_cnt
+                verified_doms = m["applicable_domains"] if is_verified else []
+                cand_doms = [] if is_verified else m["applicable_domains"]
+                amb = cc["ambiguity_score"] if cc else (0.05 if is_verified else 0.1)
+
+                score, breakdown = compute_fundamentality_with_breakdown(
+                    verified_domains=verified_doms,
+                    candidate_domains=cand_doms,
+                    computational_operations=m["computational_operations"],
+                    confirmed_supporting=confirmed_sup,
+                    provisional_supporting=provisional_sup,
+                    verification_status=m["verification_status"],
+                    ambiguity_score=amb,
+                    config=self.config,
+                )
+                m["fundamentality_score"] = score
+                m["fundamentality_breakdown"] = breakdown
+                m["ranking_version"] = FUNDAMENTALITY_RANKING_VERSION
+                self.store.upsert_mechanism(m)
+                scores.append(score)
+                recomputed += 1
+
+        distinct_scores = len(set(scores))
+        return {
+            "recomputed": recomputed,
+            "ranking_version": FUNDAMENTALITY_RANKING_VERSION,
+            "distinct_scores": distinct_scores,
+            "min_score": min(scores) if scores else 0.0,
+            "max_score": max(scores) if scores else 0.0,
         }
 
     def link_paper_to_mechanisms(
