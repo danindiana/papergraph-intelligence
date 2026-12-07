@@ -491,7 +491,11 @@ class MCPHandler:
             or args.get("identifier")
             or args.get("claim_or_topic")
             or args.get("paper_id")
-            or (f"{args.get('source', '')} <-> {args.get('target', '')}" if "source" in args else "")
+            or (
+                f"{args.get('source', '')} <-> {args.get('target', '')}"
+                if "source" in args
+                else ""
+            )
         )
         cache_hit = False
         try:
@@ -516,7 +520,9 @@ class MCPHandler:
                     relationship_types=args.get("relationship_types"),
                     max_hub_degree=args.get("max_hub_degree"),
                 )
-                rc = len(res.get("defining_papers", [])) + len(res.get("related_concepts", []))
+                rc = len(res.get("defining_papers", [])) + len(
+                    res.get("related_concepts", [])
+                )
             elif tool_name == "find_evidence":
                 res, cache_hit = self.retrieval.find_evidence(
                     question=str(args["question"]),
@@ -591,7 +597,9 @@ class MCPHandler:
                     goal=str(args["goal"]),
                     limit=int(args.get("limit", 8)),
                 )
-                rc = len(res.get("formal_compositions", [])) + len(res.get("heuristic_suggestions", []))
+                rc = len(res.get("formal_compositions", [])) + len(
+                    res.get("heuristic_suggestions", [])
+                )
             elif tool_name == "get_provenance":
                 res, cache_hit = self.retrieval.get_provenance(
                     identifier=str(args["identifier"]),
@@ -728,7 +736,12 @@ class MCPHandler:
                         "jsonrpc": "2.0",
                         "id": req_id,
                         "result": {
-                            "content": [{"type": "text", "text": f"Tool error ({tool_name}): {exc}"}],
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": f"Tool error ({tool_name}): {exc}",
+                                }
+                            ],
                             "isError": True,
                         },
                     },

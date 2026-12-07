@@ -16,8 +16,8 @@ from pgis.config import SUPPORTED_TOKEN_BUDGETS
 # Section allocation fractions by focus mode
 _BUDGET_PROFILES: dict[str, dict[str, float]] = {
     "balanced": {"C": 0.16, "E": 0.34, "R": 0.12, "A": 0.10, "L": 0.12, "P": 0.16},
-    "theory":   {"C": 0.22, "E": 0.38, "R": 0.14, "A": 0.10, "L": 0.08, "P": 0.08},
-    "methods":  {"C": 0.12, "E": 0.44, "R": 0.12, "A": 0.08, "L": 0.10, "P": 0.14},
+    "theory": {"C": 0.22, "E": 0.38, "R": 0.14, "A": 0.10, "L": 0.08, "P": 0.08},
+    "methods": {"C": 0.12, "E": 0.44, "R": 0.12, "A": 0.08, "L": 0.10, "P": 0.14},
     "critique": {"C": 0.12, "E": 0.24, "R": 0.10, "A": 0.18, "L": 0.24, "P": 0.12},
 }
 
@@ -95,7 +95,9 @@ def build_knowledge_packet(
 ) -> dict[str, Any]:
     """Assemble K_q = (C, E, R, A, L, P) strictly within `token_budget`."""
     budget = max(256, min(32768, int(token_budget)))
-    profile = _BUDGET_PROFILES.get((focus or "balanced").lower(), _BUDGET_PROFILES["balanced"])
+    profile = _BUDGET_PROFILES.get(
+        (focus or "balanced").lower(), _BUDGET_PROFILES["balanced"]
+    )
 
     # Overhead for framing header + epistemic notice + untrusted-data boundaries
     if budget <= 768:
@@ -149,7 +151,7 @@ def build_knowledge_packet(
         if not pname or pname.lower() in seen_c:
             continue
         seen_c.add(pname.lower())
-        for al in (cc.get("aliases") or []):
+        for al in cc.get("aliases") or []:
             seen_c.add(str(al).strip().lower())
         defn = _clean_inline(cc.get("definition") or "", 240)
         discs = ", ".join((cc.get("disciplines") or [])[:3])
@@ -169,7 +171,9 @@ def build_knowledge_packet(
                 "disciplines": cc.get("disciplines") or [],
                 "aliases": (cc.get("aliases") or [])[:8],
                 "provenance_kind": "canonical_concept",
-                "verification_status": cc.get("verification_status", "candidate_available"),
+                "verification_status": cc.get(
+                    "verification_status", "candidate_available"
+                ),
             }
         )
 
@@ -178,7 +182,10 @@ def build_knowledge_packet(
         if not sname or sname.lower() in seen_c:
             continue
         seen_c.add(sname.lower())
-        msum = _clean_inline(sense.get("mechanism_summary") or sense.get("canonical_definition") or "", 200)
+        msum = _clean_inline(
+            sense.get("mechanism_summary") or sense.get("canonical_definition") or "",
+            200,
+        )
         line = f"- [Disambiguated Sense | {sense.get('discipline', 'general')}] **{sname}**: {msum}"
         cost = estimate_tokens(line)
         if c_used + cost > sec_budgets["C"] and c_lines:
@@ -222,11 +229,17 @@ def build_knowledge_packet(
                 "name": name,
                 "definition": defn,
                 "provenance_kind": "extracted_concept",
-                "papers": [p.get("paper_hash") for p in (c.get("papers") or []) if p.get("paper_hash")],
+                "papers": [
+                    p.get("paper_hash")
+                    for p in (c.get("papers") or [])
+                    if p.get("paper_hash")
+                ],
             }
         )
     if c_lines:
-        rendered_sections.append("## Concepts & Canonical Senses (C)\n" + "\n".join(c_lines))
+        rendered_sections.append(
+            "## Concepts & Canonical Senses (C)\n" + "\n".join(c_lines)
+        )
 
     # ── M: Formal Scientific Mechanisms & Verified/Candidate Mappings ────────
     m_lines: list[str] = []
@@ -237,7 +250,9 @@ def build_knowledge_packet(
         assump = "; ".join((mech.get("assumptions") or [])[:2])[:180]
         inv = "; ".join((mech.get("invariants") or [])[:2])[:160]
         doms = ", ".join((mech.get("applicable_domains") or [])[:4])
-        parts = [f"**{mech['name']}** [{mech.get('verification_status', 'candidate')} | domains: {doms}]"]
+        parts = [
+            f"**{mech['name']}** [{mech.get('verification_status', 'candidate')} | domains: {doms}]"
+        ]
         if eq_str:
             parts.append(f"Eq: `{eq_str}`")
         if inv:
@@ -263,14 +278,28 @@ def build_knowledge_packet(
         )
         # Preserve mechanism assumptions and limitations in A and L!
         for a_txt in (mech.get("assumptions") or [])[:2]:
-            A_items.append({"mechanism": mech["name"], "text": a_txt, "kind": "mechanism_assumption"})
+            A_items.append(
+                {
+                    "mechanism": mech["name"],
+                    "text": a_txt,
+                    "kind": "mechanism_assumption",
+                }
+            )
         for l_txt in (mech.get("known_limitations") or [])[:2]:
-            L_items.append({"mechanism": mech["name"], "limitation": l_txt, "kind": "mechanism_limitation"})
+            L_items.append(
+                {
+                    "mechanism": mech["name"],
+                    "limitation": l_txt,
+                    "kind": "mechanism_limitation",
+                }
+            )
 
     for eqv in (mechanism_equivalences or [])[:3]:
         pmap = eqv.get("parameter_mapping") or {}
         vmap = eqv.get("variable_mapping") or {}
-        map_str = ", ".join(f"{k} -> {v}" for k, v in list(vmap.items())[:2] + list(pmap.items())[:2])
+        map_str = ", ".join(
+            f"{k} -> {v}" for k, v in list(vmap.items())[:2] + list(pmap.items())[:2]
+        )
         line = (
             f"- [{eqv.get('rel_type')} | {eqv.get('creation_method')} | {eqv.get('verification_status')}] "
             f"{eqv.get('source_name', eqv.get('source_id'))} <-> {eqv.get('target_name', eqv.get('target_id'))}"
@@ -292,7 +321,10 @@ def build_knowledge_packet(
         )
 
     if m_lines:
-        rendered_sections.append("## Formal Mechanisms & Cross-Disciplinary Mappings (M)\n" + "\n".join(m_lines))
+        rendered_sections.append(
+            "## Formal Mechanisms & Cross-Disciplinary Mappings (M)\n"
+            + "\n".join(m_lines)
+        )
 
     # ── E: Scientific Evidence (Theorems, Algorithms, Findings, Code) ────────
     e_lines: list[str] = []
@@ -345,10 +377,17 @@ def build_knowledge_packet(
         )
 
     for p in papers:
-        contrib = _clean_inline(p.get("contributions") or p.get("methodology") or p.get("motivation") or "", 340)
+        contrib = _clean_inline(
+            p.get("contributions") or p.get("methodology") or p.get("motivation") or "",
+            340,
+        )
         if not contrib:
             continue
-        src = f'file:{p.get("paper_name")}' if p.get("paper_name") else f'hash:{(p.get("paper_hash") or "")[:10]}'
+        src = (
+            f"file:{p.get('paper_name')}"
+            if p.get("paper_name")
+            else f"hash:{(p.get('paper_hash') or '')[:10]}"
+        )
         if p.get("title"):
             src = f'title:"{p["title"]}" ({src})'
         status_tag = p.get("ingestion_status", "complete")
@@ -391,14 +430,20 @@ def build_knowledge_packet(
         )
 
     if e_lines:
-        rendered_sections.append("## Scientific Evidence & Methods (E)\n" + "\n".join(e_lines))
+        rendered_sections.append(
+            "## Scientific Evidence & Methods (E)\n" + "\n".join(e_lines)
+        )
 
     # ── R: Meaningful Graph Relationships ────────────────────────────────────
     r_lines: list[str] = []
     r_used = 8
     seen_r: set[tuple[str, str, str]] = set()
     for rel in relationships:
-        key = (str(rel.get("from", "")), str(rel.get("rel", "")), str(rel.get("to", "")))
+        key = (
+            str(rel.get("from", "")),
+            str(rel.get("rel", "")),
+            str(rel.get("to", "")),
+        )
         if key in seen_r or not key[0] or not key[2]:
             continue
         seen_r.add(key)
@@ -415,7 +460,12 @@ def build_knowledge_packet(
         r_lines.append(line)
         r_used += cost
         R_items.append(
-            {"from": key[0], "relationship": key[1], "to": key[2], "edge_provenance": prov}
+            {
+                "from": key[0],
+                "relationship": key[1],
+                "to": key[2],
+                "edge_provenance": prov,
+            }
         )
     if r_lines:
         rendered_sections.append("## Relationships (R)\n" + "\n".join(r_lines))
@@ -430,7 +480,9 @@ def build_knowledge_packet(
             a_lines.append(line)
             a_used += cost
     for p in papers:
-        text = _clean_inline(p.get("open_questions") or p.get("critiques_and_assumptions") or "", 280)
+        text = _clean_inline(
+            p.get("open_questions") or p.get("critiques_and_assumptions") or "", 280
+        )
         if not text:
             continue
         src = p.get("paper_name") or (p.get("paper_hash") or "")[:10]
@@ -440,9 +492,17 @@ def build_knowledge_packet(
             break
         a_lines.append(line)
         a_used += cost
-        A_items.append({"paper_hash": p.get("paper_hash"), "paper_name": p.get("paper_name"), "text": text})
+        A_items.append(
+            {
+                "paper_hash": p.get("paper_hash"),
+                "paper_name": p.get("paper_name"),
+                "text": text,
+            }
+        )
     if a_lines:
-        rendered_sections.append("## Assumptions & Open Questions (A)\n" + "\n".join(a_lines))
+        rendered_sections.append(
+            "## Assumptions & Open Questions (A)\n" + "\n".join(a_lines)
+        )
 
     # ── L: Limitations, Failure Modes & Verification Gaps ────────────────────
     l_lines: list[str] = []
@@ -471,9 +531,18 @@ def build_knowledge_packet(
             break
         l_lines.append(line)
         l_used += cost
-        L_items.append({"paper_hash": p.get("paper_hash"), "paper_name": p.get("paper_name"), "limitation": lim})
+        L_items.append(
+            {
+                "paper_hash": p.get("paper_hash"),
+                "paper_name": p.get("paper_name"),
+                "limitation": lim,
+            }
+        )
     if l_lines:
-        rendered_sections.append("## Limitations, Failure Modes & Verification Gaps (L)\n" + "\n".join(l_lines))
+        rendered_sections.append(
+            "## Limitations, Failure Modes & Verification Gaps (L)\n"
+            + "\n".join(l_lines)
+        )
 
     # ── P: Provenance & Source Passages ──────────────────────────────────────
     p_lines: list[str] = []
@@ -507,11 +576,13 @@ def build_knowledge_packet(
         rem = p_cap - p_used
         if rem < 40:
             break
-        excerpt = truncate_to_tokens(_clean_inline(psg.get("text") or "", 600), max(25, rem - 15))
+        excerpt = truncate_to_tokens(
+            _clean_inline(psg.get("text") or "", 600), max(25, rem - 15)
+        )
         if not excerpt:
             continue
         pg_label = f" p.{psg['page']}" if psg.get("page") else ""
-        line = f"> Verbatim excerpt ({psg.get('paper_name', '')}{pg_label}, {psg.get('provenance_type', 'source')}): \"{excerpt}\""
+        line = f'> Verbatim excerpt ({psg.get("paper_name", "")}{pg_label}, {psg.get("provenance_type", "source")}): "{excerpt}"'
         cost = estimate_tokens(line)
         if p_used + cost > p_cap:
             break

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import sys
 
 import httpx
 
@@ -23,12 +22,31 @@ def main() -> int:
         description="Augment a local Ollama model with a live PaperGraph knowledge packet."
     )
     parser.add_argument("question", help="Scientific or technical question.")
-    parser.add_argument("--pgis-url", default=os.environ.get("PGIS_URL", f"http://127.0.0.1:{DEFAULT_PORT}"))
-    parser.add_argument("--token", default=None, help="PGIS Bearer token (default: PGIS_API_TOKEN or token file).")
-    parser.add_argument("--budget", type=int, default=2048, help="Context token budget (512..16384).")
-    parser.add_argument("--focus", default="balanced", choices=["balanced", "theory", "methods", "critique"])
-    parser.add_argument("--ollama-url", default=os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434"))
-    parser.add_argument("--model", default=None, help="Ollama model name. If omitted, prints the knowledge packet only.")
+    parser.add_argument(
+        "--pgis-url",
+        default=os.environ.get("PGIS_URL", f"http://127.0.0.1:{DEFAULT_PORT}"),
+    )
+    parser.add_argument(
+        "--token",
+        default=None,
+        help="PGIS Bearer token (default: PGIS_API_TOKEN or token file).",
+    )
+    parser.add_argument(
+        "--budget", type=int, default=2048, help="Context token budget (512..16384)."
+    )
+    parser.add_argument(
+        "--focus",
+        default="balanced",
+        choices=["balanced", "theory", "methods", "critique"],
+    )
+    parser.add_argument(
+        "--ollama-url", default=os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
+    )
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="Ollama model name. If omitted, prints the knowledge packet only.",
+    )
     args = parser.parse_args()
 
     token = args.token or load_or_create_token(DEFAULT_TOKEN_PATH)

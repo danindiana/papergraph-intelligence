@@ -22,13 +22,69 @@ _WORD_RE = re.compile(r"[a-zA-Z0-9_+#.-]{2,}")
 
 _STOPWORDS = frozenset(
     {
-        "the", "and", "for", "with", "that", "this", "from", "are", "was", "were",
-        "have", "has", "had", "not", "but", "can", "into", "about", "what", "how",
-        "why", "when", "where", "which", "who", "its", "their", "our", "your",
-        "they", "them", "these", "those", "been", "being", "also", "more", "most",
-        "some", "such", "than", "then", "there", "here", "over", "under", "between",
-        "using", "used", "use", "does", "did", "will", "would", "could", "should",
-        "paper", "papers", "study", "work", "method", "approach", "based",
+        "the",
+        "and",
+        "for",
+        "with",
+        "that",
+        "this",
+        "from",
+        "are",
+        "was",
+        "were",
+        "have",
+        "has",
+        "had",
+        "not",
+        "but",
+        "can",
+        "into",
+        "about",
+        "what",
+        "how",
+        "why",
+        "when",
+        "where",
+        "which",
+        "who",
+        "its",
+        "their",
+        "our",
+        "your",
+        "they",
+        "them",
+        "these",
+        "those",
+        "been",
+        "being",
+        "also",
+        "more",
+        "most",
+        "some",
+        "such",
+        "than",
+        "then",
+        "there",
+        "here",
+        "over",
+        "under",
+        "between",
+        "using",
+        "used",
+        "use",
+        "does",
+        "did",
+        "will",
+        "would",
+        "could",
+        "should",
+        "paper",
+        "papers",
+        "study",
+        "work",
+        "method",
+        "approach",
+        "based",
     }
 )
 
@@ -86,7 +142,9 @@ def extract_title_and_ids(
 
     head_text = (summary_md or "")[:1500]
     if not arxiv_id and head_text:
-        m_arxiv = re.search(r"arXiv[:\s]+(\d{4}\.\d{4,5}(?:v\d+)?)", head_text, re.IGNORECASE)
+        m_arxiv = re.search(
+            r"arXiv[:\s]+(\d{4}\.\d{4,5}(?:v\d+)?)", head_text, re.IGNORECASE
+        )
         if m_arxiv:
             arxiv_id = m_arxiv.group(1)
 
@@ -113,7 +171,11 @@ def extract_title_and_ids(
             if m1 and len(m1.group(1).strip()) > 6:
                 cand = m1.group(1).strip().strip("*\"' ")
                 # Reject generic meta-phrases like "the X Research Paper" that are not canonical titles
-                if not re.match(r"^(?:the|this|a)\s+.+\s+(?:research\s+)?paper$", cand, re.IGNORECASE):
+                if not re.match(
+                    r"^(?:the|this|a)\s+.+\s+(?:research\s+)?paper$",
+                    cand,
+                    re.IGNORECASE,
+                ):
                     title = cand
                     break
             m2 = re.match(r"^\*\*(.+?)\*\*\s*$", s)
@@ -124,7 +186,11 @@ def extract_title_and_ids(
                     m2.group(1).strip(),
                     flags=re.IGNORECASE,
                 ).strip()
-                if len(cand) > 6 and not re.match(r"^(?:the|this|a)\s+.+\s+(?:research\s+)?paper$", cand, re.IGNORECASE):
+                if len(cand) > 6 and not re.match(
+                    r"^(?:the|this|a)\s+.+\s+(?:research\s+)?paper$",
+                    cand,
+                    re.IGNORECASE,
+                ):
                     title = cand
                     break
 
@@ -202,7 +268,9 @@ class DocStore:
         finally:
             conn.close()
 
-    def get_papers_by_hashes(self, paper_hashes: list[str]) -> dict[str, dict[str, Any]]:
+    def get_papers_by_hashes(
+        self, paper_hashes: list[str]
+    ) -> dict[str, dict[str, Any]]:
         if not paper_hashes or not self.available():
             return {}
         unique_hashes = list(dict.fromkeys(h for h in paper_hashes if h))
@@ -250,13 +318,27 @@ class DocStore:
             "sections_completed": sections_completed,
             "ingestion_status": classify_ingestion_status(sections_completed),
             "motivation": _find_section(sum_secs, "motivation", "problem statement"),
-            "methodology": _find_section(sum_secs, "methodology", "method", "architecture"),
-            "contributions": _find_section(sum_secs, "contribution", "key result", "finding"),
-            "limitations": _find_section(sum_secs, "limitation", "failure mode", "weakness"),
+            "methodology": _find_section(
+                sum_secs, "methodology", "method", "architecture"
+            ),
+            "contributions": _find_section(
+                sum_secs, "contribution", "key result", "finding"
+            ),
+            "limitations": _find_section(
+                sum_secs, "limitation", "failure mode", "weakness"
+            ),
             "significance": _find_section(sum_secs, "significance", "impact"),
-            "open_questions": _find_section(ext_secs, "open question", "follow-up", "unanswered"),
+            "open_questions": _find_section(
+                ext_secs, "open question", "follow-up", "unanswered"
+            ),
             "critiques_and_assumptions": _find_section(
-                ext_secs, "assumption", "critique", "trade-off", "subtle", "hidden", "limitation"
+                ext_secs,
+                "assumption",
+                "critique",
+                "trade-off",
+                "subtle",
+                "hidden",
+                "limitation",
             ),
             "summary_preview": summary_md[:600].strip(),
         }
@@ -429,11 +511,16 @@ class DocStore:
                 "methodology": ("summary_md:methodology", parsed["methodology"]),
                 "contributions": ("summary_md:contributions", parsed["contributions"]),
                 "limitations": ("summary_md:limitations", parsed["limitations"]),
-                "open_questions": ("extras_md:open_questions", parsed["open_questions"]),
+                "open_questions": (
+                    "extras_md:open_questions",
+                    parsed["open_questions"],
+                ),
             }
             if sec_key in sec_map:
                 label, text = sec_map[sec_key]
-                excerpt = _extract_focused_excerpt(text, query, max_chars) if text else ""
+                excerpt = (
+                    _extract_focused_excerpt(text, query, max_chars) if text else ""
+                )
                 return {
                     "found": bool(excerpt),
                     "paper_hash": paper_hash,
@@ -451,7 +538,9 @@ class DocStore:
                 }
 
         # 2. Try verbatim text from ocr_cache first
-        passages = self._read_ocr_cache_passages(paper_hash, query=query, page=page, max_chars=max_chars)
+        passages = self._read_ocr_cache_passages(
+            paper_hash, query=query, page=page, max_chars=max_chars
+        )
         if passages:
             return {
                 "found": True,
@@ -492,7 +581,9 @@ class DocStore:
 
         # 4. Fallback: return extracted summary/logic excerpt with explicit provenance label
         combined = "\n\n".join(
-            part for part in [row["summary_md"] or "", row["symbolic_logic_md"] or ""] if part
+            part
+            for part in [row["summary_md"] or "", row["symbolic_logic_md"] or ""]
+            if part
         )
         excerpt = _extract_focused_excerpt(combined, query, max_chars)
         return {

@@ -29,20 +29,29 @@ class ConsolidationReader:
     def available(self) -> bool:
         return self._store.available()
 
-    def get_coverage_stats(self, *, total_source_papers: int | None = None) -> dict[str, Any]:
+    def get_coverage_stats(
+        self, *, total_source_papers: int | None = None
+    ) -> dict[str, Any]:
         if not self.available():
             return {
                 "available": False,
                 "note": "Consolidation store not yet initialized; run `paper_consolidator` to populate G_2/G_3/G_4 layers.",
             }
         try:
-            return self._store.get_coverage_stats(total_source_papers=total_source_papers)
+            return self._store.get_coverage_stats(
+                total_source_papers=total_source_papers
+            )
         except Exception as exc:
             return {"available": False, "error": str(exc)}
 
     def inspect_unresolved(self, limit: int = 25) -> dict[str, Any]:
         if not self.available():
-            return {"available": False, "candidate_duplicates": [], "ambiguous_terms": [], "equivalences": []}
+            return {
+                "available": False,
+                "candidate_duplicates": [],
+                "ambiguous_terms": [],
+                "equivalences": [],
+            }
         try:
             data = self._store.inspect_unresolved(limit=limit)
             data["available"] = True
@@ -66,9 +75,17 @@ class ConsolidationReader:
             res["available"] = True
             return res
         except Exception as exc:
-            return {"query": term, "available": False, "error": str(exc), "senses": [], "canonical_matches": []}
+            return {
+                "query": term,
+                "available": False,
+                "error": str(exc),
+                "senses": [],
+                "canonical_matches": [],
+            }
 
-    def search_canonical_concepts(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
+    def search_canonical_concepts(
+        self, query: str, limit: int = 10
+    ) -> list[dict[str, Any]]:
         if not self.available():
             return []
         try:
@@ -138,12 +155,16 @@ class ConsolidationReader:
         mechs = self._store.search_mechanisms(query, limit=6)
         rels_by_id: dict[str, dict[str, Any]] = {}
         for m in mechs:
-            for r in self._store.get_relationships(entity_id=m["mechanism_id"], rel_types=eq_types, limit=limit):
+            for r in self._store.get_relationships(
+                entity_id=m["mechanism_id"], rel_types=eq_types, limit=limit
+            ):
                 rels_by_id[r["rel_id"]] = r
 
         # Also scan all equivalence edges if query mentions either endpoint name
         ql = (query or "").strip().lower()
-        all_mechs = {m["mechanism_id"]: m for m in self._store.search_mechanisms("", limit=100)}
+        all_mechs = {
+            m["mechanism_id"]: m for m in self._store.search_mechanisms("", limit=100)
+        }
         for r in self._store.get_relationships(rel_types=eq_types, limit=50):
             src_m = all_mechs.get(r["source_id"])
             tgt_m = all_mechs.get(r["target_id"])
@@ -176,7 +197,13 @@ class ConsolidationReader:
                     "is_verified": is_verified,
                 }
             )
-        items.sort(key=lambda x: (x["is_verified"], x["rel_type"] == "MATHEMATICALLY_EQUIVALENT_TO"), reverse=True)
+        items.sort(
+            key=lambda x: (
+                x["is_verified"],
+                x["rel_type"] == "MATHEMATICALLY_EQUIVALENT_TO",
+            ),
+            reverse=True,
+        )
         return {
             "query": query,
             "available": True,
@@ -223,9 +250,20 @@ class ConsolidationReader:
                             "failure_conditions": r["failure_conditions"],
                             "derivation": r["derivation"],
                             "path": [
-                                {"label": "FormalMechanism", "mechanism_id": r["source_id"], "name": sm["name"] if sm else r["source_id"]},
-                                {"rel": r["rel_type"], "verification_status": r["verification_status"]},
-                                {"label": "FormalMechanism", "mechanism_id": r["target_id"], "name": tm["name"] if tm else r["target_id"]},
+                                {
+                                    "label": "FormalMechanism",
+                                    "mechanism_id": r["source_id"],
+                                    "name": sm["name"] if sm else r["source_id"],
+                                },
+                                {
+                                    "rel": r["rel_type"],
+                                    "verification_status": r["verification_status"],
+                                },
+                                {
+                                    "label": "FormalMechanism",
+                                    "mechanism_id": r["target_id"],
+                                    "name": tm["name"] if tm else r["target_id"],
+                                },
                             ],
                         }
                     )
@@ -260,7 +298,9 @@ class ConsolidationReader:
         except Exception:
             return None
 
-    def get_epistemic_for_entities(self, entity_names: list[str]) -> dict[str, dict[str, Any]]:
+    def get_epistemic_for_entities(
+        self, entity_names: list[str]
+    ) -> dict[str, dict[str, Any]]:
         if not self.available() or not entity_names:
             return {}
         try:
@@ -268,7 +308,9 @@ class ConsolidationReader:
         except Exception:
             return {}
 
-    def get_counterevidence_relationships(self, topic: str, limit: int = 10) -> list[dict[str, Any]]:
+    def get_counterevidence_relationships(
+        self, topic: str, limit: int = 10
+    ) -> list[dict[str, Any]]:
         if not self.available():
             return []
         neg_types = ["CONFLICTS_WITH_CLAIM", "INCOMPATIBLE_WITH", "VIOLATES_INVARIANT"]

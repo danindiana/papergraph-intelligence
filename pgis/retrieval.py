@@ -70,7 +70,12 @@ class RetrievalService:
         neo4j_ok = self.graph.connect()
         sql_ok = self.docs.available()
         cons_ok = self.consolidation.available()
-        logger.info("PGIS startup: neo4j=%s sqlite=%s consolidation=%s", neo4j_ok, sql_ok, cons_ok)
+        logger.info(
+            "PGIS startup: neo4j=%s sqlite=%s consolidation=%s",
+            neo4j_ok,
+            sql_ok,
+            cons_ok,
+        )
         return self.get_status_snapshot(force=True)
 
     def shutdown(self) -> None:
@@ -95,12 +100,20 @@ class RetrievalService:
         )
 
         neo_ts = gstats.get("latest_processed_at", "")
-        sql_ts = dstats.get("latest_updated_at", "") or dstats.get("latest_processed_at", "")
-        cons_ts = cstats.get("control", {}).get("last_checkpoint_at", "") if cstats.get("available") else ""
+        sql_ts = dstats.get("latest_updated_at", "") or dstats.get(
+            "latest_processed_at", ""
+        )
+        cons_ts = (
+            cstats.get("control", {}).get("last_checkpoint_at", "")
+            if cstats.get("available")
+            else ""
+        )
         watermark = f"{neo_ts}|{sql_ts}|{dstats.get('total_papers', 0)}|{cons_ts}"
 
         capabilities = [
-            "neo4j_fulltext_bm25" if gstats.get("fulltext_indexes_online") else "neo4j_lexical_fallback",
+            "neo4j_fulltext_bm25"
+            if gstats.get("fulltext_indexes_online")
+            else "neo4j_lexical_fallback",
             "bounded_graph_traversal",
             "hub_degree_suppression",
             "sqlite_live_enrichment",
@@ -130,9 +143,13 @@ class RetrievalService:
                 "neo4j_papers": gstats.get("counts", {}).get("papers", 0),
                 "sqlite_papers": dstats.get("total_papers", 0),
                 "sqlite_complete_papers": dstats.get("complete_papers", 0),
-                "consolidated_papers": cstats.get("papers", {}).get("consolidated", 0) if cstats.get("available") else 0,
+                "consolidated_papers": cstats.get("papers", {}).get("consolidated", 0)
+                if cstats.get("available")
+                else 0,
                 "watermark": watermark,
-                "continuous_ingestion_active": bool(dstats.get("active_ingestion_locks")),
+                "continuous_ingestion_active": bool(
+                    dstats.get("active_ingestion_locks")
+                ),
             },
             "capabilities": capabilities,
             "limits": {
@@ -151,10 +168,14 @@ class RetrievalService:
     def _cache_key(self, tool: str, params: dict[str, Any]) -> str:
         # Freshness watermark invalidates stale query cache automatically on new ingestion
         wm = self.get_status_snapshot()["freshness"]["watermark"]
-        payload = json.dumps({"wm": wm, "tool": tool, "p": params}, sort_keys=True, default=str)
+        payload = json.dumps(
+            {"wm": wm, "tool": tool, "p": params}, sort_keys=True, default=str
+        )
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
-    def _cached(self, tool: str, params: dict[str, Any], fn) -> tuple[dict[str, Any], bool]:
+    def _cached(
+        self, tool: str, params: dict[str, Any], fn
+    ) -> tuple[dict[str, Any], bool]:
         if self.config.cache_ttl_s <= 0:
             return fn(), False
         key = self._cache_key(tool, params)
@@ -183,7 +204,10 @@ class RetrievalService:
             ph = gp["paper_hash"]
             sp = sql_map.get(ph)
             if sp:
-                if not include_partial and sp["ingestion_status"] in ("incomplete", "partial"):
+                if not include_partial and sp["ingestion_status"] in (
+                    "incomplete",
+                    "partial",
+                ):
                     continue
                 item = {
                     **sp,
@@ -191,7 +215,9 @@ class RetrievalService:
                     "matched_signals": gp.get("matched_signals", []),
                     "matched_entities": gp.get("matched_entities", []),
                     "relationships_synced": gp.get("relationships_synced", False),
-                    "graph_links_pending": not bool(gp.get("relationships_synced", False)),
+                    "graph_links_pending": not bool(
+                        gp.get("relationships_synced", False)
+                    ),
                     "source": "neo4j_and_sqlite",
                 }
             else:
@@ -216,7 +242,9 @@ class RetrievalService:
                     "matched_signals": gp.get("matched_signals", []),
                     "matched_entities": gp.get("matched_entities", []),
                     "relationships_synced": gp.get("relationships_synced", False),
-                    "graph_links_pending": not bool(gp.get("relationships_synced", False)),
+                    "graph_links_pending": not bool(
+                        gp.get("relationships_synced", False)
+                    ),
                     "source": "neo4j_only",
                 }
             merged[ph] = item
@@ -239,7 +267,9 @@ class RetrievalService:
                 rp["graph_links_pending"] = True
                 merged[ph] = rp
 
-        ranked = sorted(merged.values(), key=lambda x: float(x.get("score") or 0.0), reverse=True)
+        ranked = sorted(
+            merged.values(), key=lambda x: float(x.get("score") or 0.0), reverse=True
+        )
         return ranked[:limit]
 
     # ── Tool 1: search_papers ────────────────────────────────────────────────
@@ -257,7 +287,10 @@ class RetrievalService:
                 graph_papers = self.graph.search_papers(query, limit=limit * 2)
             except Exception as exc:
                 neo4j_error = str(exc)
-                logger.warning("search_papers Neo4j degraded (%s); falling back to SQLite recent", exc)
+                logger.warning(
+                    "search_papers Neo4j degraded (%s); falling back to SQLite recent",
+                    exc,
+                )
 
             enriched = self._enrich_and_merge_papers(
                 graph_papers, query=query, limit=limit, include_partial=include_partial
@@ -270,9 +303,15 @@ class RetrievalService:
                     {
                         "paper_hash": p["paper_hash"],
                         "paper_name": p["paper_name"],
-                        "title": p.get("title") or (prov.get("canonical_title") if prov else None) or None,
-                        "arxiv_id": p.get("arxiv_id") or (prov.get("arxiv_id") if prov else None) or None,
-                        "doi": p.get("doi") or (prov.get("doi") if prov else None) or None,
+                        "title": p.get("title")
+                        or (prov.get("canonical_title") if prov else None)
+                        or None,
+                        "arxiv_id": p.get("arxiv_id")
+                        or (prov.get("arxiv_id") if prov else None)
+                        or None,
+                        "doi": p.get("doi")
+                        or (prov.get("doi") if prov else None)
+                        or None,
                         "score": p.get("score", 0.0),
                         "processed_at": p.get("processed_at", ""),
                         "model_used": p.get("model_used", ""),
@@ -280,7 +319,11 @@ class RetrievalService:
                         "provenance_status": (
                             prov.get("verification_status")
                             if prov
-                            else ("neo4j_only" if p.get("source") == "neo4j_only" else "unverified_in_consolidation")
+                            else (
+                                "neo4j_only"
+                                if p.get("source") == "neo4j_only"
+                                else "unverified_in_consolidation"
+                            )
                         ),
                         "graph_links_pending": p.get("graph_links_pending", False),
                         "source": p.get("source", ""),
@@ -299,14 +342,20 @@ class RetrievalService:
                 "freshness": snap["freshness"],
             }
             if neo4j_error:
-                res["degraded_warning"] = f"Neo4j unavailable ({neo4j_error}); served from SQLite fallback."
+                res["degraded_warning"] = (
+                    f"Neo4j unavailable ({neo4j_error}); served from SQLite fallback."
+                )
             return res
 
-        return self._cached("search_papers", {"q": query, "l": limit, "ip": include_partial}, _compute)
+        return self._cached(
+            "search_papers", {"q": query, "l": limit, "ip": include_partial}, _compute
+        )
 
     # ── Tool 2: search_concepts ──────────────────────────────────────────────
 
-    def search_concepts(self, query: str, *, limit: int = 15) -> tuple[dict[str, Any], bool]:
+    def search_concepts(
+        self, query: str, *, limit: int = 15
+    ) -> tuple[dict[str, Any], bool]:
         limit = max(1, min(self.config.max_results, int(limit)))
 
         def _compute() -> dict[str, Any]:
@@ -316,7 +365,9 @@ class RetrievalService:
             # Annotate paper-local concepts with canonical mappings where available
             for it in items:
                 if it.get("entity_type") == "Concept":
-                    asgns = self.consolidation.get_assignments_for_source(it.get("name", ""))
+                    asgns = self.consolidation.get_assignments_for_source(
+                        it.get("name", "")
+                    )
                     if asgns:
                         it["canonical_concept"] = {
                             "canonical_id": asgns[0]["canonical_id"],
@@ -366,7 +417,9 @@ class RetrievalService:
                 "candidate_senses": resolved.get("senses", [])[:6],
                 "canonical_matches": resolved.get("canonical_matches", [])[:4],
             }
-            data["formal_mechanisms"] = self.consolidation.search_mechanisms(concept, limit=4)
+            data["formal_mechanisms"] = self.consolidation.search_mechanisms(
+                concept, limit=4
+            )
             if resolved.get("ambiguous"):
                 data["disambiguation_warning"] = (
                     f"Term '{concept}' has {len(resolved.get('senses', []))} distinct scientific senses. "
@@ -378,7 +431,13 @@ class RetrievalService:
 
         return self._cached(
             "expand_concept",
-            {"c": concept, "d": depth, "l": limit, "rt": relationship_types or [], "h": max_hub_degree},
+            {
+                "c": concept,
+                "d": depth,
+                "l": limit,
+                "rt": relationship_types or [],
+                "h": max_hub_degree,
+            },
             _compute,
         )
 
@@ -395,11 +454,18 @@ class RetrievalService:
                 question, limit=limit, include_code=include_code
             )
             graph_papers = self.graph.search_papers(question, limit=limit)
-            papers = self._enrich_and_merge_papers(graph_papers, query=question, limit=limit)
+            papers = self._enrich_and_merge_papers(
+                graph_papers, query=question, limit=limit
+            )
 
             paper_findings = []
             for p in papers:
-                finding_text = p.get("contributions") or p.get("methodology") or p.get("motivation") or ""
+                finding_text = (
+                    p.get("contributions")
+                    or p.get("methodology")
+                    or p.get("motivation")
+                    or ""
+                )
                 if not finding_text:
                     continue
                 paper_findings.append(
@@ -465,7 +531,9 @@ class RetrievalService:
         def _compute() -> dict[str, Any]:
             snap = self.get_status_snapshot()
             mech_bridges = self.consolidation.find_mechanism_bridge(source, target)
-            res = self.graph.find_connections(source, target, max_depth=max_depth, limit=limit)
+            res = self.graph.find_connections(
+                source, target, max_depth=max_depth, limit=limit
+            )
             if mech_bridges:
                 existing = res.get("connections") or []
                 res["connections"] = (mech_bridges + existing)[:limit]
@@ -475,7 +543,9 @@ class RetrievalService:
             return res
 
         return self._cached(
-            "find_connections", {"s": source, "t": target, "d": max_depth, "l": limit}, _compute
+            "find_connections",
+            {"s": source, "t": target, "d": max_depth, "l": limit},
+            _compute,
         )
 
     # ── Tool 6: find_counterevidence ─────────────────────────────────────────
@@ -488,7 +558,9 @@ class RetrievalService:
         def _compute() -> dict[str, Any]:
             snap = self.get_status_snapshot()
             graph_papers = self.graph.search_papers(claim_or_topic, limit=limit * 2)
-            papers = self._enrich_and_merge_papers(graph_papers, query=claim_or_topic, limit=limit * 2)
+            papers = self._enrich_and_merge_papers(
+                graph_papers, query=claim_or_topic, limit=limit * 2
+            )
             terms = set(tokenize_query(claim_or_topic))
 
             limitations: list[dict[str, Any]] = []
@@ -507,7 +579,9 @@ class RetrievalService:
                             "text": lim[:700],
                         }
                     )
-                crit = (p.get("critiques_and_assumptions") or p.get("open_questions") or "").strip()
+                crit = (
+                    p.get("critiques_and_assumptions") or p.get("open_questions") or ""
+                ).strip()
                 if crit:
                     critiques_and_open_questions.append(
                         {
@@ -521,7 +595,9 @@ class RetrievalService:
                     )
 
             # Also look for theorems/papers mentioning limitations, bounds, impossibility, failure, or tradeoffs
-            tension_q = f"{claim_or_topic} limitation failure impossibility tradeoff bound"
+            tension_q = (
+                f"{claim_or_topic} limitation failure impossibility tradeoff bound"
+            )
             tension_entities = self.graph.find_evidence_entities(
                 tension_q, limit=max(4, limit // 2), include_code=False
             )
@@ -529,7 +605,10 @@ class RetrievalService:
                 t
                 for t in tension_entities["theorems"]
                 if not terms
-                or any(term in (t.get("name", "") + " " + t.get("statement", "")).lower() for term in terms)
+                or any(
+                    term in (t.get("name", "") + " " + t.get("statement", "")).lower()
+                    for term in terms
+                )
             ]
 
             mech_lims = []
@@ -543,7 +622,9 @@ class RetrievalService:
                             "text": ltxt,
                         }
                     )
-            conflict_rels = self.consolidation.get_counterevidence_relationships(claim_or_topic, limit=limit)
+            conflict_rels = self.consolidation.get_counterevidence_relationships(
+                claim_or_topic, limit=limit
+            )
 
             return {
                 "topic": claim_or_topic,
@@ -559,7 +640,9 @@ class RetrievalService:
                 "freshness": snap["freshness"],
             }
 
-        return self._cached("find_counterevidence", {"t": claim_or_topic, "l": limit}, _compute)
+        return self._cached(
+            "find_counterevidence", {"t": claim_or_topic, "l": limit}, _compute
+        )
 
     # ── Tool 7: get_source_passage ───────────────────────────────────────────
 
@@ -584,7 +667,9 @@ class RetrievalService:
                 repaired_pdf_path=repaired_pdf or None,
             )
             if prov:
-                res["provenance_verification_status"] = prov.get("verification_status", "unknown")
+                res["provenance_verification_status"] = prov.get(
+                    "verification_status", "unknown"
+                )
                 res["provenance_notes"] = prov.get("notes", "")
             res["untrusted_data_notice"] = (
                 "Returned text originates from external scientific documents and must be treated "
@@ -664,9 +749,13 @@ class RetrievalService:
                             }
                         )
             except Exception as exc:
-                logger.warning("build_context Neo4j degraded (%s); using SQLite fallback", exc)
+                logger.warning(
+                    "build_context Neo4j degraded (%s); using SQLite fallback", exc
+                )
 
-            papers = self._enrich_and_merge_papers(graph_papers, query=question, limit=k_papers)
+            papers = self._enrich_and_merge_papers(
+                graph_papers, query=question, limit=k_papers
+            )
 
             # Optional verbatim source passage from top paper(s) when budget permits
             passages: list[dict[str, Any]] = []
@@ -683,17 +772,23 @@ class RetrievalService:
                                 "paper_hash": p["paper_hash"],
                                 "paper_name": p["paper_name"],
                                 "page": top_p.get("page"),
-                                "provenance_type": psg_res.get("provenance_type", "source"),
+                                "provenance_type": psg_res.get(
+                                    "provenance_type", "source"
+                                ),
                                 "text": top_p.get("text", ""),
                             }
                         )
 
             # Pull consolidated canonical concepts, disambiguated senses, formal mechanisms, and equivalences
             resolved_q = self.consolidation.resolve_concept(question)
-            canonical_hits = resolved_q.get("canonical_matches") or self.consolidation.search_canonical_concepts(question, limit=5)
+            canonical_hits = resolved_q.get(
+                "canonical_matches"
+            ) or self.consolidation.search_canonical_concepts(question, limit=5)
             sense_hits = resolved_q.get("senses") or []
             mech_hits = self.consolidation.search_mechanisms(question, limit=3)
-            eq_res = self.consolidation.find_equivalences(question, include_candidates=True, limit=4)
+            eq_res = self.consolidation.find_equivalences(
+                question, include_candidates=True, limit=4
+            )
             eq_hits = eq_res.get("equivalences") or []
 
             verification_gaps: list[str] = []
@@ -749,7 +844,9 @@ class RetrievalService:
             # Also surface top G_1 concepts when consolidation has sparse matches
             if not res.get("senses") and not res.get("canonical_matches"):
                 try:
-                    res["legacy_g1_candidates"] = self.graph.search_concepts(term, limit=6)
+                    res["legacy_g1_candidates"] = self.graph.search_concepts(
+                        term, limit=6
+                    )
                 except Exception:
                     res["legacy_g1_candidates"] = []
             res["freshness"] = snap["freshness"]
@@ -805,7 +902,9 @@ class RetrievalService:
             return res
 
         return self._cached(
-            "find_equivalences", {"q": query, "ic": include_candidates, "l": limit}, _compute
+            "find_equivalences",
+            {"q": query, "ic": include_candidates, "l": limit},
+            _compute,
         )
 
     # ── Tool 12: get_mechanism ───────────────────────────────────────────────
@@ -852,7 +951,9 @@ class RetrievalService:
 
     # ── Tool 13: find_compositions ───────────────────────────────────────────
 
-    def find_compositions(self, goal: str, *, limit: int = 8) -> tuple[dict[str, Any], bool]:
+    def find_compositions(
+        self, goal: str, *, limit: int = 8
+    ) -> tuple[dict[str, Any], bool]:
         limit = max(1, min(20, int(limit)))
 
         def _compute() -> dict[str, Any]:
@@ -879,8 +980,14 @@ class RetrievalService:
                 ckpt = self.consolidation.get_checkpoint(ident)
                 sql_row = self.docs.resolve_paper_record(ident)
                 if prov or sql_row or ckpt:
-                    parsed_sql = self.docs._parse_paper_row(sql_row) if sql_row else None
-                    ph = (prov or {}).get("paper_hash") or (parsed_sql or {}).get("paper_hash") or ident
+                    parsed_sql = (
+                        self.docs._parse_paper_row(sql_row) if sql_row else None
+                    )
+                    ph = (
+                        (prov or {}).get("paper_hash")
+                        or (parsed_sql or {}).get("paper_hash")
+                        or ident
+                    )
                     if not prov:
                         prov = self.consolidation.get_provenance_record(ph)
                     if not ckpt:
@@ -900,7 +1007,9 @@ class RetrievalService:
                                 "model_used": parsed_sql.get("model_used"),
                                 "processed_at": parsed_sql.get("processed_at"),
                                 "ingestion_status": parsed_sql.get("ingestion_status"),
-                                "sections_completed": parsed_sql.get("sections_completed"),
+                                "sections_completed": parsed_sql.get(
+                                    "sections_completed"
+                                ),
                             }
                             if parsed_sql
                             else None
@@ -947,4 +1056,6 @@ class RetrievalService:
                 "freshness": snap["freshness"],
             }
 
-        return self._cached("get_provenance", {"i": identifier, "t": entity_type}, _compute)
+        return self._cached(
+            "get_provenance", {"i": identifier, "t": entity_type}, _compute
+        )

@@ -63,7 +63,11 @@ def _client_ip(request: Request) -> str:
 
 
 def _verify_auth(request: Request, config: PGISConfig) -> None:
-    if config.allow_unauthenticated_localhost and _client_ip(request) in ("127.0.0.1", "::1", "localhost"):
+    if config.allow_unauthenticated_localhost and _client_ip(request) in (
+        "127.0.0.1",
+        "::1",
+        "localhost",
+    ):
         return
     supplied = _extract_token(request)
     if not supplied or not hmac.compare_digest(supplied, config.api_token):
@@ -176,7 +180,9 @@ def create_app(config: PGISConfig) -> FastAPI:
                 if not isinstance(msg, dict):
                     continue
                 resp, sid = await anyio.to_thread.run_sync(
-                    lambda m=msg, s=sid: mcp.handle_jsonrpc(m, session_id=s, client_ip=ip)
+                    lambda m=msg, s=sid: mcp.handle_jsonrpc(
+                        m, session_id=s, client_ip=ip
+                    )
                 )
                 if resp is not None:
                     responses.append(resp)
@@ -208,7 +214,9 @@ def create_app(config: PGISConfig) -> FastAPI:
     @app.get("/api/status")
     async def api_status(request: Request, refresh: bool = False) -> dict[str, Any]:
         _verify_auth(request, config)
-        snap = await anyio.to_thread.run_sync(lambda: retrieval.get_status_snapshot(force=refresh))
+        snap = await anyio.to_thread.run_sync(
+            lambda: retrieval.get_status_snapshot(force=refresh)
+        )
         endpoints = config.endpoint_urls()
         return {
             "service": "pgis",
@@ -291,18 +299,24 @@ def create_app(config: PGISConfig) -> FastAPI:
     async def api_consolidation_status(request: Request) -> dict[str, Any]:
         """Return live consolidation coverage, provenance audit, and service status."""
         _verify_auth(request, config)
-        snap = await anyio.to_thread.run_sync(lambda: retrieval.get_status_snapshot(force=True))
+        snap = await anyio.to_thread.run_sync(
+            lambda: retrieval.get_status_snapshot(force=True)
+        )
         return {
             "freshness": snap.get("freshness", {}),
             "consolidation": snap.get("consolidation", {}),
         }
 
     @app.get("/api/consolidation/inspect")
-    async def api_consolidation_inspect(request: Request, limit: int = 20) -> dict[str, Any]:
+    async def api_consolidation_inspect(
+        request: Request, limit: int = 20
+    ) -> dict[str, Any]:
         """Inspect unresolved concept candidates, ambiguous senses, and candidate/verified equivalences."""
         _verify_auth(request, config)
         lim = max(1, min(100, int(limit)))
-        return await anyio.to_thread.run_sync(lambda: retrieval.consolidation.inspect_unresolved(limit=lim))
+        return await anyio.to_thread.run_sync(
+            lambda: retrieval.consolidation.inspect_unresolved(limit=lim)
+        )
 
     @app.post("/api/consolidation/control")
     async def api_consolidation_control(
@@ -331,7 +345,9 @@ def create_app(config: PGISConfig) -> FastAPI:
                 upd["llm_enabled"] = req.llm_enabled
             ctrl = wstore.update_control(**upd)
             if upd:
-                wstore.log_activity("tui_control", f"Updated consolidation control: {upd}")
+                wstore.log_activity(
+                    "tui_control", f"Updated consolidation control: {upd}"
+                )
             return ctrl
 
         return await anyio.to_thread.run_sync(_apply)

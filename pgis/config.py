@@ -14,7 +14,9 @@ DEFAULT_NEO4J_URI = "bolt://localhost:7687"
 DEFAULT_NEO4J_USER = "neo4j"
 DEFAULT_NEO4J_PASSWORD = "password123"
 DEFAULT_DB_PATH = Path("/mnt/nvme_staging/paper_processor_data/papers.db")
-DEFAULT_CONSOLIDATION_DB_PATH = Path("/mnt/nvme_staging/paper_processor_data/consolidation.db")
+DEFAULT_CONSOLIDATION_DB_PATH = Path(
+    "/mnt/nvme_staging/paper_processor_data/consolidation.db"
+)
 DEFAULT_TOKEN_PATH = Path.home() / ".config" / "paper_processor" / "pgis.token"
 DEFAULT_PID_PATH = Path.home() / ".config" / "paper_processor" / "pgis.pid"
 DEFAULT_LOG_PATH = Path.home() / ".config" / "paper_processor" / "pgis.log"

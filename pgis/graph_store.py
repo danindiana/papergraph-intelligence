@@ -22,17 +22,43 @@ logger = logging.getLogger("pgis.graph_store")
 # Characters with special meaning in Lucene query syntax
 _LUCENE_SPECIAL_RE = re.compile(r'([+\-!(){}\[\]^"~*?:\\/]|&&|\|\|)')
 _VALID_REL_TYPES = frozenset(
-    {"DEFINES", "PROPOSES", "FORMALISES", "PROVIDES_CODE", "HAS_DIAGRAM", "REFERS_TO", "IMPLEMENTS", "MENTIONS"}
+    {
+        "DEFINES",
+        "PROPOSES",
+        "FORMALISES",
+        "PROVIDES_CODE",
+        "HAS_DIAGRAM",
+        "REFERS_TO",
+        "IMPLEMENTS",
+        "MENTIONS",
+    }
 )
-EXPLICIT_REL_TYPES = frozenset({"DEFINES", "PROPOSES", "FORMALISES", "PROVIDES_CODE", "HAS_DIAGRAM"})
+EXPLICIT_REL_TYPES = frozenset(
+    {"DEFINES", "PROPOSES", "FORMALISES", "PROVIDES_CODE", "HAS_DIAGRAM"}
+)
 INFERRED_REL_TYPES = frozenset({"REFERS_TO", "IMPLEMENTS", "MENTIONS"})
 
 FULLTEXT_INDEX_DDL = (
-    ("pgis_concept_ft", "CREATE FULLTEXT INDEX pgis_concept_ft IF NOT EXISTS FOR (c:Concept) ON EACH [c.name, c.definition]"),
-    ("pgis_paper_ft", "CREATE FULLTEXT INDEX pgis_paper_ft IF NOT EXISTS FOR (p:Paper) ON EACH [p.name, p.motivation, p.methodology, p.contributions, p.limitations, p.significance, p.extras]"),
-    ("pgis_theorem_ft", "CREATE FULLTEXT INDEX pgis_theorem_ft IF NOT EXISTS FOR (t:Theorem) ON EACH [t.name, t.statement]"),
-    ("pgis_algorithm_ft", "CREATE FULLTEXT INDEX pgis_algorithm_ft IF NOT EXISTS FOR (a:Algorithm) ON EACH [a.name, a.pseudocode, a.invariant]"),
-    ("pgis_code_ft", "CREATE FULLTEXT INDEX pgis_code_ft IF NOT EXISTS FOR (c:CodeSnippet) ON EACH [c.title, c.code]"),
+    (
+        "pgis_concept_ft",
+        "CREATE FULLTEXT INDEX pgis_concept_ft IF NOT EXISTS FOR (c:Concept) ON EACH [c.name, c.definition]",
+    ),
+    (
+        "pgis_paper_ft",
+        "CREATE FULLTEXT INDEX pgis_paper_ft IF NOT EXISTS FOR (p:Paper) ON EACH [p.name, p.motivation, p.methodology, p.contributions, p.limitations, p.significance, p.extras]",
+    ),
+    (
+        "pgis_theorem_ft",
+        "CREATE FULLTEXT INDEX pgis_theorem_ft IF NOT EXISTS FOR (t:Theorem) ON EACH [t.name, t.statement]",
+    ),
+    (
+        "pgis_algorithm_ft",
+        "CREATE FULLTEXT INDEX pgis_algorithm_ft IF NOT EXISTS FOR (a:Algorithm) ON EACH [a.name, a.pseudocode, a.invariant]",
+    ),
+    (
+        "pgis_code_ft",
+        "CREATE FULLTEXT INDEX pgis_code_ft IF NOT EXISTS FOR (c:CodeSnippet) ON EACH [c.title, c.code]",
+    ),
 )
 
 
@@ -73,7 +99,9 @@ class GraphStore:
             self._refresh_online_indexes(force=True)
             return True
         except Exception as exc:
-            logger.warning("Neo4j connection unavailable (%s): %s", self.config.neo4j_uri, exc)
+            logger.warning(
+                "Neo4j connection unavailable (%s): %s", self.config.neo4j_uri, exc
+            )
             if self._driver is not None:
                 try:
                     self._driver.close()
@@ -100,7 +128,9 @@ class GraphStore:
                     try:
                         session.run(Query(ddl, timeout=10.0)).consume()
                     except Exception as exc:
-                        logger.warning("Could not ensure fulltext index %s: %s", name, exc)
+                        logger.warning(
+                            "Could not ensure fulltext index %s: %s", name, exc
+                        )
         except Exception as exc:
             logger.warning("Fulltext index bootstrap skipped: %s", exc)
 
@@ -142,7 +172,11 @@ class GraphStore:
 
     def get_graph_stats(self) -> dict[str, Any]:
         if not self.connect():
-            return {"connected": False, "uri": self.config.neo4j_uri, "error": "Neo4j unreachable"}
+            return {
+                "connected": False,
+                "uri": self.config.neo4j_uri,
+                "error": "Neo4j unreachable",
+            }
         try:
             counts_row = self._run_read(
                 """
@@ -184,7 +218,9 @@ class GraphStore:
                 "total_relationships": int(rel_total_row["total_rels"]),
                 "counts": {k: int(v) for k, v in counts_row.items()},
                 "latest_processed_at": freshness_row.get("latest_processed_at") or "",
-                "pending_relationship_sync": int(pending_row.get("pending_rel_sync") or 0),
+                "pending_relationship_sync": int(
+                    pending_row.get("pending_rel_sync") or 0
+                ),
                 "fulltext_indexes_online": online_ft,
             }
         except Exception as exc:
@@ -228,7 +264,9 @@ class GraphStore:
             )
             filtered_rows = []
             for r in rows:
-                noisy, _ = is_lexical_noise(r.get("name", ""), degree=int(r.get("total_degree") or 0))
+                noisy, _ = is_lexical_noise(
+                    r.get("name", ""), degree=int(r.get("total_degree") or 0)
+                )
                 if noisy and r.get("name", "").strip().lower() != raw_lower:
                     continue
                 filtered_rows.append(r)
@@ -317,7 +355,9 @@ class GraphStore:
         lq = sanitize_lucene_query(query)
         paper_scores: dict[str, dict[str, Any]] = {}
 
-        def _acc(row: dict[str, Any], boost: float, signal: str, matched_item: str = "") -> None:
+        def _acc(
+            row: dict[str, Any], boost: float, signal: str, matched_item: str = ""
+        ) -> None:
             ph = row.get("paper_hash")
             if not ph:
                 return
@@ -342,7 +382,11 @@ class GraphStore:
             entry["score"] += float(row.get("score") or 0.5) * boost
             if signal not in entry["matched_signals"]:
                 entry["matched_signals"].append(signal)
-            if matched_item and matched_item not in entry["matched_entities"] and len(entry["matched_entities"]) < 8:
+            if (
+                matched_item
+                and matched_item not in entry["matched_entities"]
+                and len(entry["matched_entities"]) < 8
+            ):
                 entry["matched_entities"].append(matched_item)
 
         # Signal 1: Paper fulltext index (name, motivation, methodology, contributions, limitations, extras)
@@ -500,7 +544,9 @@ class GraphStore:
     ) -> dict[str, Any]:
         depth = max(1, min(2, int(depth)))
         limit = max(1, min(self.config.max_results, int(limit)))
-        hub_cap = max_hub_degree if max_hub_degree is not None else self.config.max_hub_degree
+        hub_cap = (
+            max_hub_degree if max_hub_degree is not None else self.config.max_hub_degree
+        )
         allowed_rels = (
             {r.upper() for r in relationship_types if r.upper() in _VALID_REL_TYPES}
             if relationship_types
@@ -510,7 +556,11 @@ class GraphStore:
         # Resolve seed concept (exact case-insensitive match first, else top fulltext match)
         seed = self._resolve_concept(concept)
         if seed is None:
-            return {"found": False, "query": concept, "error": "No matching concept found in graph."}
+            return {
+                "found": False,
+                "query": concept,
+                "error": "No matching concept found in graph.",
+            }
 
         cname = seed["name"]
         seed_deg = int(seed["degree"])
@@ -627,7 +677,9 @@ class GraphStore:
             )
 
         # Structural co-definition: theorems & algorithms formalised by the same defining papers
-        paper_hashes = [p["paper_hash"] for p in out["defining_papers"][:8] if p.get("paper_hash")]
+        paper_hashes = [
+            p["paper_hash"] for p in out["defining_papers"][:8] if p.get("paper_hash")
+        ]
         if paper_hashes:
             if "PROPOSES" in allowed_rels:
                 out["co_defined_theorems"] = self._run_read(
@@ -678,7 +730,12 @@ class GraphStore:
                        'co_defined_in_papers' AS relationship,
                        'explicit_extraction' AS edge_provenance
                 """,
-                {"hashes": paper_hashes, "name": cname, "hub_cap": hub_cap, "limit": min(limit, 15)},
+                {
+                    "hashes": paper_hashes,
+                    "name": cname,
+                    "hub_cap": hub_cap,
+                    "limit": min(limit, 15),
+                },
             )
 
         return out
@@ -892,7 +949,11 @@ class GraphStore:
                     "path": [
                         {"label": "Concept", "name": sname},
                         {"rel": "DEFINED_BY"},
-                        {"label": "Paper", "name": p["paper_name"], "paper_hash": p["paper_hash"]},
+                        {
+                            "label": "Paper",
+                            "name": p["paper_name"],
+                            "paper_hash": p["paper_hash"],
+                        },
                         {"rel": "DEFINES"},
                         {"label": "Concept", "name": tname},
                     ],
@@ -941,7 +1002,12 @@ class GraphStore:
                 ORDER BY papers DESC
                 LIMIT $rem
                 """,
-                {"s": sname, "t": tname, "hub_cap": hub_cap, "rem": max(3, limit - len(connections))},
+                {
+                    "s": sname,
+                    "t": tname,
+                    "hub_cap": hub_cap,
+                    "rem": max(3, limit - len(connections)),
+                },
             )
             for m in bridges:
                 connections.append(
@@ -966,13 +1032,23 @@ class GraphStore:
                 "explicit_extraction": "Directly extracted from paper structure (e.g., co-defined in the same paper).",
                 "inferred_lexical_link": "Substring match heuristic (REFERS_TO/IMPLEMENTS); discovery aid only, NOT entailment or causal link.",
             },
-            "source": {"label": "Concept", "name": sname, "definition": src_node["definition"][:240]},
-            "target": {"label": "Concept", "name": tname, "definition": tgt_node["definition"][:240]},
+            "source": {
+                "label": "Concept",
+                "name": sname,
+                "definition": src_node["definition"][:240],
+            },
+            "target": {
+                "label": "Concept",
+                "name": tname,
+                "definition": tgt_node["definition"][:240],
+            },
             "connections": connections[:limit],
             "note": "Hub concepts (degree > max_hub_degree or name < 4 chars) are excluded from intermediate hops to prevent noisy substring bridges.",
         }
 
-    def _find_paper_connections(self, source: str, target: str, limit: int) -> dict[str, Any]:
+    def _find_paper_connections(
+        self, source: str, target: str, limit: int
+    ) -> dict[str, Any]:
         hub_cap = self.config.max_hub_degree
         rows = self._run_read(
             """
@@ -989,7 +1065,12 @@ class GraphStore:
                    c.name AS shared_concept, coalesce(c.definition, '') AS definition
             LIMIT $limit
             """,
-            {"s": source.strip(), "t": target.strip(), "hub_cap": hub_cap, "limit": limit},
+            {
+                "s": source.strip(),
+                "t": target.strip(),
+                "hub_cap": hub_cap,
+                "limit": limit,
+            },
         )
         if not rows:
             return {
@@ -1001,8 +1082,16 @@ class GraphStore:
             }
         return {
             "found": True,
-            "source": {"label": "Paper", "paper_hash": rows[0]["p1_hash"], "name": rows[0]["p1_name"]},
-            "target": {"label": "Paper", "paper_hash": rows[0]["p2_hash"], "name": rows[0]["p2_name"]},
+            "source": {
+                "label": "Paper",
+                "paper_hash": rows[0]["p1_hash"],
+                "name": rows[0]["p1_name"],
+            },
+            "target": {
+                "label": "Paper",
+                "paper_hash": rows[0]["p2_hash"],
+                "name": rows[0]["p2_name"],
+            },
             "connections": [
                 {
                     "kind": "shared_defined_concept",
