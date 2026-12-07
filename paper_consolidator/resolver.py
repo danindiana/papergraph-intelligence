@@ -28,7 +28,6 @@ from paper_consolidator.normalization import (
     extract_base_and_acronym,
     informative_tokens,
     is_lexical_noise,
-    is_pure_acronym,
     normalize_concept_key,
     unicode_clean,
 )
@@ -40,56 +39,195 @@ logger = logging.getLogger("paper_consolidator.resolver")
 DISCIPLINE_KEYWORDS: dict[str, frozenset[str]] = {
     "cognitive_neuroscience": frozenset(
         {
-            "neuron", "neural", "hippocamp", "cortex", "synap", "sleep", "slow-wave",
-            "consolidation", "decision", "reaction", "response", "drift", "accumulator",
-            "evidence", "perceptual", "cognitive", "behaviour", "behavior", "brain",
-            "memory", "engram", "replay", "sharp-wave", "ripple", "eeg", "fmri", "psycholog",
+            "neuron",
+            "neural",
+            "hippocamp",
+            "cortex",
+            "synap",
+            "sleep",
+            "slow-wave",
+            "consolidation",
+            "decision",
+            "reaction",
+            "response",
+            "drift",
+            "accumulator",
+            "evidence",
+            "perceptual",
+            "cognitive",
+            "behaviour",
+            "behavior",
+            "brain",
+            "memory",
+            "engram",
+            "replay",
+            "sharp-wave",
+            "ripple",
+            "eeg",
+            "fmri",
+            "psycholog",
         }
     ),
     "machine_learning": frozenset(
         {
-            "gradient", "backprop", "backpropagation", "neural", "transformer", "attention",
-            "softmax", "logit", "loss", "quantization", "binarized", "bnn", "sgd", "adam",
-            "diffusion", "denoising", "score-matching", "ddpm", "generative", "latent",
-            "reinforcement", "policy", "q-learning", "experience", "distillation", "llm",
-            "kv-cache", "inference", "serving", "batching", "fine-tuning", "training",
+            "gradient",
+            "backprop",
+            "backpropagation",
+            "neural",
+            "transformer",
+            "attention",
+            "softmax",
+            "logit",
+            "loss",
+            "quantization",
+            "binarized",
+            "bnn",
+            "sgd",
+            "adam",
+            "diffusion",
+            "denoising",
+            "score-matching",
+            "ddpm",
+            "generative",
+            "latent",
+            "reinforcement",
+            "policy",
+            "q-learning",
+            "experience",
+            "distillation",
+            "llm",
+            "kv-cache",
+            "inference",
+            "serving",
+            "batching",
+            "fine-tuning",
+            "training",
         }
     ),
     "statistical_physics": frozenset(
         {
-            "boltzmann", "gibbs", "hamiltonian", "energy", "temperature", "partition",
-            "entropy", "thermodynamic", "equilibrium", "ising", "spin", "free-energy",
-            "canonical", "ensemble", "statistical", "mechanics", "fokker-planck", "langevin",
-            "brownian", "diffusion", "heat", "fick",
+            "boltzmann",
+            "gibbs",
+            "hamiltonian",
+            "energy",
+            "temperature",
+            "partition",
+            "entropy",
+            "thermodynamic",
+            "equilibrium",
+            "ising",
+            "spin",
+            "free-energy",
+            "canonical",
+            "ensemble",
+            "statistical",
+            "mechanics",
+            "fokker-planck",
+            "langevin",
+            "brownian",
+            "diffusion",
+            "heat",
+            "fick",
         }
     ),
     "systems_and_storage": frozenset(
         {
-            "ssd", "nvme", "flash", "ftl", "block", "logical", "address", "addressing",
-            "lba", "l2p", "zns", "storage", "disk", "sector", "page", "database",
-            "compaction", "lsm", "serving", "scheduling", "throughput", "latency",
-            "cluster", "gpu", "memory-pool", "consolidation", "server", "virtualization",
+            "ssd",
+            "nvme",
+            "flash",
+            "ftl",
+            "block",
+            "logical",
+            "address",
+            "addressing",
+            "lba",
+            "l2p",
+            "zns",
+            "storage",
+            "disk",
+            "sector",
+            "page",
+            "database",
+            "compaction",
+            "lsm",
+            "serving",
+            "scheduling",
+            "throughput",
+            "latency",
+            "cluster",
+            "gpu",
+            "memory-pool",
+            "consolidation",
+            "server",
+            "virtualization",
         }
     ),
     "security_and_cryptography": frozenset(
         {
-            "attack", "replay", "nonce", "token", "oauth", "authentication", "protocol",
-            "cryptograph", "cipher", "lattice", "lwe", "rlwe", "signature", "handshake",
-            "adversary", "mitm", "anti-replay", "tls", "jwt", "session", "credential",
-            "post-quantum", "security",
+            "attack",
+            "replay",
+            "nonce",
+            "token",
+            "oauth",
+            "authentication",
+            "protocol",
+            "cryptograph",
+            "cipher",
+            "lattice",
+            "lwe",
+            "rlwe",
+            "signature",
+            "handshake",
+            "adversary",
+            "mitm",
+            "anti-replay",
+            "tls",
+            "jwt",
+            "session",
+            "credential",
+            "post-quantum",
+            "security",
         }
     ),
     "mathematics_and_probability": frozenset(
         {
-            "theorem", "lemma", "manifold", "stochastic", "sde", "ode", "pde", "markov",
-            "martingale", "brownian", "measure", "probability", "distribution", "simplex",
-            "exponential", "convex", "optimization", "eigenvalue", "operator", "hilbert",
+            "theorem",
+            "lemma",
+            "manifold",
+            "stochastic",
+            "sde",
+            "ode",
+            "pde",
+            "markov",
+            "martingale",
+            "brownian",
+            "measure",
+            "probability",
+            "distribution",
+            "simplex",
+            "exponential",
+            "convex",
+            "optimization",
+            "eigenvalue",
+            "operator",
+            "hilbert",
         }
     ),
     "finance_and_economics": frozenset(
         {
-            "financial", "accounting", "subsidiary", "balance", "sheet", "merger",
-            "portfolio", "market", "utility", "choice", "logit", "multinomial", "price",
+            "financial",
+            "accounting",
+            "subsidiary",
+            "balance",
+            "sheet",
+            "merger",
+            "portfolio",
+            "market",
+            "utility",
+            "choice",
+            "logit",
+            "multinomial",
+            "price",
         }
     ),
 }
@@ -102,29 +240,76 @@ SEED_AMBIGUOUS_SENSES: list[dict[str, Any]] = [
         "term": "Diffusion",
         "canonical_key": "drift diffusion decision model",
         "preferred_name": "Drift-Diffusion Decision Model",
-        "aliases": ["Drift-Diffusion Model", "Drift-Diffusion Model (DDM)", "DDM", "Ratcliff Diffusion Model"],
+        "aliases": [
+            "Drift-Diffusion Model",
+            "Drift-Diffusion Model (DDM)",
+            "DDM",
+            "Ratcliff Diffusion Model",
+        ],
         "acronym_expansions": ["DDM: Drift-Diffusion Model"],
         "discipline": "cognitive_neuroscience",
         "definition": "Sequential-sampling stochastic evidence-accumulation model of two-alternative forced-choice decision-making and reaction time distributions.",
         "mechanism_summary": "Continuous noisy evidence x(t) drifts at rate v with diffusion noise s until hitting upper/lower decision boundaries a or 0.",
         "inputs_outputs": "Inputs: stimulus drift rate v, noise s, starting bias z, boundary separation a -> Outputs: choice probability and RT distribution.",
         "governing_assumptions": "Constant or piecewise-constant drift rate; stationary Gaussian noise; absorbing decision boundaries.",
-        "related_terms": ["reaction time", "two-alternative forced choice", "evidence accumulation", "decision boundary", "ratcliff", "sequential sampling", "cognitive", "neuroscience"],
-        "disambiguation_clues": ["drift rate", "reaction time", "decision boundary", "forced choice", "ratcliff", "accumulator", "ddm", "perceptual decision"],
+        "related_terms": [
+            "reaction time",
+            "two-alternative forced choice",
+            "evidence accumulation",
+            "decision boundary",
+            "ratcliff",
+            "sequential sampling",
+            "cognitive",
+            "neuroscience",
+        ],
+        "disambiguation_clues": [
+            "drift rate",
+            "reaction time",
+            "decision boundary",
+            "forced choice",
+            "ratcliff",
+            "accumulator",
+            "ddm",
+            "perceptual decision",
+        ],
     },
     {
         "term": "Diffusion",
         "canonical_key": "generative diffusion model",
         "preferred_name": "Generative Diffusion Model",
-        "aliases": ["Denoising Diffusion Probabilistic Model", "DDPM", "Score-Based Generative Model", "Diffusion Model"],
+        "aliases": [
+            "Denoising Diffusion Probabilistic Model",
+            "DDPM",
+            "Score-Based Generative Model",
+            "Diffusion Model",
+        ],
         "acronym_expansions": ["DDPM: Denoising Diffusion Probabilistic Model"],
         "discipline": "machine_learning",
         "definition": "Deep generative model that learns to reverse a progressive Gaussian noising Markov chain or SDE via score estimation or denoising.",
         "mechanism_summary": "Forward process corrupts data x_0 -> x_T with Gaussian noise; neural network predicts noise/score to reverse x_T -> x_0.",
         "inputs_outputs": "Inputs: isotropic Gaussian noise x_T, optional conditioning c -> Outputs: synthetic sample x_0 from learned data distribution.",
         "governing_assumptions": "Smooth data manifold score estimable by neural network; small discretization steps in reverse SDE/Markov chain.",
-        "related_terms": ["denoising", "score matching", "ddpm", "reverse sde", "noise schedule", "latent diffusion", "image generation", "unet"],
-        "disambiguation_clues": ["denoising", "ddpm", "score matching", "generative", "reverse process", "noise prediction", "fid", "sampling steps", "unet"],
+        "related_terms": [
+            "denoising",
+            "score matching",
+            "ddpm",
+            "reverse sde",
+            "noise schedule",
+            "latent diffusion",
+            "image generation",
+            "unet",
+        ],
+        "disambiguation_clues": [
+            "denoising",
+            "ddpm",
+            "score matching",
+            "generative",
+            "reverse process",
+            "noise prediction",
+            "fid",
+            "sampling steps",
+            "unet",
+        ],
     },
     {
         "term": "Diffusion",
@@ -137,8 +322,23 @@ SEED_AMBIGUOUS_SENSES: list[dict[str, Any]] = [
         "mechanism_summary": "Flux J = -D grad(c); concentration evolves via dc/dt = D laplacian(c).",
         "inputs_outputs": "Inputs: initial spatial concentration field c(x,0), diffusivity D -> Outputs: spatiotemporal density c(x,t).",
         "governing_assumptions": "Continuum limit; local equilibrium; linear flux-gradient response (Fick's law).",
-        "related_terms": ["fick", "concentration gradient", "diffusivity", "heat equation", "mass transport", "particle flux"],
-        "disambiguation_clues": ["fick", "concentration", "diffusivity", "flux", "molecular", "thermal", "transport"],
+        "related_terms": [
+            "fick",
+            "concentration gradient",
+            "diffusivity",
+            "heat equation",
+            "mass transport",
+            "particle flux",
+        ],
+        "disambiguation_clues": [
+            "fick",
+            "concentration",
+            "diffusivity",
+            "flux",
+            "molecular",
+            "thermal",
+            "transport",
+        ],
     },
     {
         "term": "Diffusion",
@@ -151,51 +351,136 @@ SEED_AMBIGUOUS_SENSES: list[dict[str, Any]] = [
         "mechanism_summary": "Infinitesimal generator L combines first-order drift and second-order diffusion tensor; transition density solves Fokker-Planck PDE.",
         "inputs_outputs": "Inputs: drift mu, diffusion coefficient sigma, initial measure -> Outputs: path measure / transition semigroup.",
         "governing_assumptions": "Lipschitz and linear-growth regularity conditions for strong SDE solutions; Brownian filtration.",
-        "related_terms": ["ito", "sde", "brownian motion", "wiener process", "fokker-planck", "markov", "generator", "martingale"],
-        "disambiguation_clues": ["ito", "wiener", "fokker-planck", "kolmogorov", "semigroup", "brownian", "stochastic differential"],
+        "related_terms": [
+            "ito",
+            "sde",
+            "brownian motion",
+            "wiener process",
+            "fokker-planck",
+            "markov",
+            "generator",
+            "martingale",
+        ],
+        "disambiguation_clues": [
+            "ito",
+            "wiener",
+            "fokker-planck",
+            "kolmogorov",
+            "semigroup",
+            "brownian",
+            "stochastic differential",
+        ],
     },
     # 2. Consolidation (Section 3.2, 7)
     {
         "term": "Consolidation",
         "canonical_key": "biological memory consolidation",
         "preferred_name": "Biological Memory Consolidation",
-        "aliases": ["Memory Consolidation", "Systems Memory Consolidation", "Synaptic Consolidation"],
+        "aliases": [
+            "Memory Consolidation",
+            "Systems Memory Consolidation",
+            "Synaptic Consolidation",
+        ],
         "acronym_expansions": [],
         "discipline": "cognitive_neuroscience",
         "definition": "Neurobiological process stabilizing labile short-term memories into durable long-term representations via synaptic plasticity and hippocampal-neocortical reorganization.",
         "mechanism_summary": "Synaptic protein synthesis and sleep-associated sharp-wave ripple reactivation transfer traces from hippocampus to neocortex.",
         "inputs_outputs": "Inputs: newly encoded hippocampal traces -> Outputs: stabilized, integrated neocortical long-term memory.",
         "governing_assumptions": "Plasticity windows, sleep/quiescent reactivation periods, complementary learning systems.",
-        "related_terms": ["hippocampus", "neocortex", "sleep", "synaptic plasticity", "ltp", "engram", "reactivation", "systems consolidation"],
-        "disambiguation_clues": ["hippocamp", "neocort", "synap", "sleep", "engram", "ltp", "neuroscien", "biological", "memory trace"],
+        "related_terms": [
+            "hippocampus",
+            "neocortex",
+            "sleep",
+            "synaptic plasticity",
+            "ltp",
+            "engram",
+            "reactivation",
+            "systems consolidation",
+        ],
+        "disambiguation_clues": [
+            "hippocamp",
+            "neocort",
+            "synap",
+            "sleep",
+            "engram",
+            "ltp",
+            "neuroscien",
+            "biological",
+            "memory trace",
+        ],
     },
     {
         "term": "Consolidation",
         "canonical_key": "inference serving consolidation",
         "preferred_name": "Inference-Serving Consolidation",
-        "aliases": ["Serving Consolidation", "GPU Workload Consolidation", "Model Serving Consolidation"],
+        "aliases": [
+            "Serving Consolidation",
+            "GPU Workload Consolidation",
+            "Model Serving Consolidation",
+        ],
         "acronym_expansions": [],
         "discipline": "systems_and_storage",
         "definition": "Systems scheduling technique that co-locates, packs, or multiplexes LLM/ML inference workloads onto fewer accelerators to increase GPU utilization and reduce cost.",
         "mechanism_summary": "Monitors request arrival rates and KV-cache/memory footprint to pack multiple models or replicas onto shared GPUs while meeting SLOs.",
         "inputs_outputs": "Inputs: inference request streams, latency SLOs, GPU memory budgets -> Outputs: consolidated placement and batching schedule.",
         "governing_assumptions": "Predictable latency/memory interference models; acceptable tail-latency isolation under co-location.",
-        "related_terms": ["gpu", "kv-cache", "slo", "batching", "serving", "utilization", "autoscaling", "replica", "throughput"],
-        "disambiguation_clues": ["serving", "gpu", "slo", "throughput", "latency", "replica", "workload", "cluster", "batching", "inference engine"],
+        "related_terms": [
+            "gpu",
+            "kv-cache",
+            "slo",
+            "batching",
+            "serving",
+            "utilization",
+            "autoscaling",
+            "replica",
+            "throughput",
+        ],
+        "disambiguation_clues": [
+            "serving",
+            "gpu",
+            "slo",
+            "throughput",
+            "latency",
+            "replica",
+            "workload",
+            "cluster",
+            "batching",
+            "inference engine",
+        ],
     },
     {
         "term": "Consolidation",
         "canonical_key": "database consolidation",
         "preferred_name": "Database Consolidation",
-        "aliases": ["Storage Consolidation", "DB Consolidation", "Multi-Tenant Database Consolidation"],
+        "aliases": [
+            "Storage Consolidation",
+            "DB Consolidation",
+            "Multi-Tenant Database Consolidation",
+        ],
         "acronym_expansions": [],
         "discipline": "systems_and_storage",
         "definition": "Aggregation of multiple database instances, schemas, or storage tables onto shared hardware or unified storage tiers to minimize administrative and hardware overhead.",
         "mechanism_summary": "Multi-tenant placement, compaction, and resource governance across shared database servers.",
         "inputs_outputs": "Inputs: database workloads, IOPS/storage footprints -> Outputs: consolidated multi-tenant deployment.",
         "governing_assumptions": "Tenant isolation policies and workload complementarity.",
-        "related_terms": ["database", "sql", "multi-tenant", "compaction", "storage", "iops", "schema"],
-        "disambiguation_clues": ["database", "multi-tenant", "table", "schema", "iops", "sql", "compaction"],
+        "related_terms": [
+            "database",
+            "sql",
+            "multi-tenant",
+            "compaction",
+            "storage",
+            "iops",
+            "schema",
+        ],
+        "disambiguation_clues": [
+            "database",
+            "multi-tenant",
+            "table",
+            "schema",
+            "iops",
+            "sql",
+            "compaction",
+        ],
     },
     {
         "term": "Consolidation",
@@ -208,8 +493,23 @@ SEED_AMBIGUOUS_SENSES: list[dict[str, Any]] = [
         "mechanism_summary": "Aggregates assets, liabilities, revenues, and eliminates intercompany transactions.",
         "inputs_outputs": "Inputs: subsidiary ledgers -> Outputs: consolidated financial statement.",
         "governing_assumptions": "Controlling financial interest and consistent accounting standards (GAAP/IFRS).",
-        "related_terms": ["subsidiary", "balance sheet", "accounting", "ifrs", "gaap", "intercompany"],
-        "disambiguation_clues": ["financial", "accounting", "subsidiary", "balance sheet", "ifrs", "gaap", "merger"],
+        "related_terms": [
+            "subsidiary",
+            "balance sheet",
+            "accounting",
+            "ifrs",
+            "gaap",
+            "intercompany",
+        ],
+        "disambiguation_clues": [
+            "financial",
+            "accounting",
+            "subsidiary",
+            "balance sheet",
+            "ifrs",
+            "gaap",
+            "merger",
+        ],
     },
     # 3. Replay (Section 3.2)
     {
@@ -223,36 +523,108 @@ SEED_AMBIGUOUS_SENSES: list[dict[str, Any]] = [
         "mechanism_summary": "Place-cell firing sequences recur during hippocampal sharp-wave ripples (150-250 Hz) in forward or reverse order.",
         "inputs_outputs": "Inputs: prior behavioral firing trajectories -> Outputs: time-compressed cortical-hippocampal sequence reactivation.",
         "governing_assumptions": "Recurrent CA3 attractor dynamics and neuromodulatory state transitions during rest/sleep.",
-        "related_terms": ["hippocampus", "place cell", "sharp-wave ripple", "sleep", "consolidation", "reactivation", "theta"],
-        "disambiguation_clues": ["hippocamp", "place cell", "ripple", "sleep", "reactivation", "neuro", "cortex", "biological"],
+        "related_terms": [
+            "hippocampus",
+            "place cell",
+            "sharp-wave ripple",
+            "sleep",
+            "consolidation",
+            "reactivation",
+            "theta",
+        ],
+        "disambiguation_clues": [
+            "hippocamp",
+            "place cell",
+            "ripple",
+            "sleep",
+            "reactivation",
+            "neuro",
+            "cortex",
+            "biological",
+        ],
     },
     {
         "term": "Replay",
         "canonical_key": "experience replay",
         "preferred_name": "Experience Replay (Reinforcement & Continual Learning)",
-        "aliases": ["Prioritized Experience Replay", "Selective Sample Replay", "Selective Sample Replay (SSR)", "Generative Replay", "Replay Buffer"],
-        "acronym_expansions": ["PER: Prioritized Experience Replay", "SSR: Selective Sample Replay"],
+        "aliases": [
+            "Prioritized Experience Replay",
+            "Selective Sample Replay",
+            "Selective Sample Replay (SSR)",
+            "Generative Replay",
+            "Replay Buffer",
+        ],
+        "acronym_expansions": [
+            "PER: Prioritized Experience Replay",
+            "SSR: Selective Sample Replay",
+        ],
         "discipline": "machine_learning",
         "definition": "Machine learning technique storing past transitions or exemplars in a buffer and resampling them during gradient updates to break correlation and mitigate catastrophic forgetting.",
         "mechanism_summary": "Stores tuples (s, a, r, s') or past task samples in buffer D; samples minibatches uniformly or by TD-error priority.",
         "inputs_outputs": "Inputs: online experience stream, buffer capacity -> Outputs: decorrelated training minibatches.",
         "governing_assumptions": "Off-policy validity (or importance-sampling correction); stationary transition dynamics.",
-        "related_terms": ["replay buffer", "catastrophic forgetting", "dqn", "off-policy", "continual learning", "td-error", "sample replay"],
-        "disambiguation_clues": ["buffer", "forgetting", "dqn", "off-policy", "continual", "reinforcement", "sample replay", "minibatch", "td-error"],
+        "related_terms": [
+            "replay buffer",
+            "catastrophic forgetting",
+            "dqn",
+            "off-policy",
+            "continual learning",
+            "td-error",
+            "sample replay",
+        ],
+        "disambiguation_clues": [
+            "buffer",
+            "forgetting",
+            "dqn",
+            "off-policy",
+            "continual",
+            "reinforcement",
+            "sample replay",
+            "minibatch",
+            "td-error",
+        ],
     },
     {
         "term": "Replay",
         "canonical_key": "security replay attack",
         "preferred_name": "Cryptographic / OAuth Token-Replay Attack & Anti-Replay Protection",
-        "aliases": ["Replay Attack", "Token-Replay Attack", "OAuth Replay Attack", "Anti-Replay Protection", "Routing Replay"],
+        "aliases": [
+            "Replay Attack",
+            "Token-Replay Attack",
+            "OAuth Replay Attack",
+            "Anti-Replay Protection",
+            "Routing Replay",
+        ],
         "acronym_expansions": [],
         "discipline": "security_and_cryptography",
         "definition": "Network security attack where an adversary intercepts and retransmits valid authentication tokens, packets, or signed messages to impersonate a legitimate party, mitigated via nonces, timestamps, or sequence windows.",
         "mechanism_summary": "Attacker captures valid credential/packet m and replays m; defender checks monotonic sequence number or single-use nonce store.",
         "inputs_outputs": "Inputs: intercepted protocol message/token -> Outputs: unauthorized acceptance unless blocked by freshness check.",
         "governing_assumptions": "Synchronized clocks, unique nonces, or stateful replay-window tracking at verifier.",
-        "related_terms": ["nonce", "oauth", "token", "anti-replay", "authentication", "adversary", "mitm", "tls", "packet"],
-        "disambiguation_clues": ["nonce", "oauth", "token", "attack", "anti-replay", "adversary", "authentication", "security", "tls", "packet", "credential"],
+        "related_terms": [
+            "nonce",
+            "oauth",
+            "token",
+            "anti-replay",
+            "authentication",
+            "adversary",
+            "mitm",
+            "tls",
+            "packet",
+        ],
+        "disambiguation_clues": [
+            "nonce",
+            "oauth",
+            "token",
+            "attack",
+            "anti-replay",
+            "adversary",
+            "authentication",
+            "security",
+            "tls",
+            "packet",
+            "credential",
+        ],
     },
     # 4. LBA acronym collision (Section 3.3)
     {
@@ -266,22 +638,67 @@ SEED_AMBIGUOUS_SENSES: list[dict[str, Any]] = [
         "mechanism_summary": "Each choice accumulator i rises linearly from U(0, A) at drift d_i ~ N(v_i, s) until reaching threshold b; first accumulator wins.",
         "inputs_outputs": "Inputs: drift means v_i, start-point upper bound A, threshold b, non-decision time t0 -> Outputs: closed-form choice RT density.",
         "governing_assumptions": "No within-trial diffusion noise; independent race among response accumulators.",
-        "related_terms": ["evidence accumulation", "reaction time", "decision", "accumulator", "brown and heathcote", "cognitive", "choice"],
-        "disambiguation_clues": ["ballistic", "accumulator", "reaction time", "decision", "drift", "threshold", "cognitive", "brown", "heathcote"],
+        "related_terms": [
+            "evidence accumulation",
+            "reaction time",
+            "decision",
+            "accumulator",
+            "brown and heathcote",
+            "cognitive",
+            "choice",
+        ],
+        "disambiguation_clues": [
+            "ballistic",
+            "accumulator",
+            "reaction time",
+            "decision",
+            "drift",
+            "threshold",
+            "cognitive",
+            "brown",
+            "heathcote",
+        ],
     },
     {
         "term": "LBA",
         "canonical_key": "logical block addressing",
         "preferred_name": "Logical Block Addressing (LBA)",
         "aliases": ["Logical Block Addressing", "LBA Indirection", "LBA Space"],
-        "acronym_expansions": ["LBA: Logical Block Addressing", "L2P: Logical-to-Physical Mapping"],
+        "acronym_expansions": [
+            "LBA: Logical Block Addressing",
+            "L2P: Logical-to-Physical Mapping",
+        ],
         "discipline": "systems_and_storage",
         "definition": "Linear block-index addressing scheme used by host operating systems and storage controllers (SSD/NVMe/HDD) to map logical block indices to physical media pages via an FTL/L2P table.",
         "mechanism_summary": "Host issues read/write(LBA, count); flash translation layer resolves LBA -> physical page address via L2P indirection.",
         "inputs_outputs": "Inputs: logical block address integer -> Outputs: physical flash/disk sector location.",
         "governing_assumptions": "Fixed logical block granularity (e.g., 512B/4KB); FTL indirection consistency.",
-        "related_terms": ["ssd", "nvme", "ftl", "l2p", "zns", "indirection", "sector", "block", "storage", "flash"],
-        "disambiguation_clues": ["block", "address", "ssd", "nvme", "ftl", "l2p", "zns", "indirection", "flash", "disk", "sector", "storage"],
+        "related_terms": [
+            "ssd",
+            "nvme",
+            "ftl",
+            "l2p",
+            "zns",
+            "indirection",
+            "sector",
+            "block",
+            "storage",
+            "flash",
+        ],
+        "disambiguation_clues": [
+            "block",
+            "address",
+            "ssd",
+            "nvme",
+            "ftl",
+            "l2p",
+            "zns",
+            "indirection",
+            "flash",
+            "disk",
+            "sector",
+            "storage",
+        ],
     },
     {
         "term": "LBA",
@@ -294,66 +711,176 @@ SEED_AMBIGUOUS_SENSES: list[dict[str, Any]] = [
         "mechanism_summary": "Constructs challenge-response or key-exchange protocols over noisy linear relations modulo q.",
         "inputs_outputs": "Inputs: public lattice matrix A, secret short vector s, error e -> Outputs: authenticated transcript / post-quantum key.",
         "governing_assumptions": "Worst-case hardness of SVP/LWE/SIS against quantum adversaries.",
-        "related_terms": ["lattice", "lwe", "rlwe", "post-quantum", "cryptography", "authentication", "sis"],
-        "disambiguation_clues": ["lattice", "lwe", "rlwe", "post-quantum", "cryptograph", "sis", "authentication", "key exchange"],
+        "related_terms": [
+            "lattice",
+            "lwe",
+            "rlwe",
+            "post-quantum",
+            "cryptography",
+            "authentication",
+            "sis",
+        ],
+        "disambiguation_clues": [
+            "lattice",
+            "lwe",
+            "rlwe",
+            "post-quantum",
+            "cryptograph",
+            "sis",
+            "authentication",
+            "key exchange",
+        ],
     },
     # 5. Binarized Neural Network (Section 3.1)
     {
         "term": "BNN",
         "canonical_key": "binarized neural network",
         "preferred_name": "Binarized Neural Network (BNN)",
-        "aliases": ["Binarized Neural Network", "Binarized Neural Network (BNN)", "Binarized Neural Networks", "Binary Neural Network", "Binary Neural Networks"],
+        "aliases": [
+            "Binarized Neural Network",
+            "Binarized Neural Network (BNN)",
+            "Binarized Neural Networks",
+            "Binary Neural Network",
+            "Binary Neural Networks",
+        ],
         "acronym_expansions": ["BNN: Binarized Neural Network"],
         "discipline": "machine_learning",
         "definition": "Quantized deep neural network constraining weights and/or activations to binary values {-1, +1}, enabling XNOR-popcount arithmetic and trained via Straight-Through Estimators (STE).",
         "mechanism_summary": "Sign quantization maps real parameters/activations to {-1, +1}; matrix multiply reduces to bitwise XNOR + bitcount; STE approximates gradient.",
         "inputs_outputs": "Inputs: input features, latent real weights -> Outputs: low-bitwidth inference predictions.",
         "governing_assumptions": "Latent full-precision accumulator weights during training; bounded gradient mismatch from STE.",
-        "related_terms": ["binary weight", "xnor", "popcount", "quantization", "straight-through estimator", "1-bit", "sign function"],
-        "disambiguation_clues": ["binarized", "binary neural", "xnor", "popcount", "quantiz", "1-bit", "straight-through", "ste", "weights"],
+        "related_terms": [
+            "binary weight",
+            "xnor",
+            "popcount",
+            "quantization",
+            "straight-through estimator",
+            "1-bit",
+            "sign function",
+        ],
+        "disambiguation_clues": [
+            "binarized",
+            "binary neural",
+            "xnor",
+            "popcount",
+            "quantiz",
+            "1-bit",
+            "straight-through",
+            "ste",
+            "weights",
+        ],
     },
     {
         "term": "BNN",
         "canonical_key": "bayesian neural network",
         "preferred_name": "Bayesian Neural Network (BNN)",
-        "aliases": ["Bayesian Neural Network", "Bayesian Neural Network (BNN)", "Bayesian Neural Networks"],
+        "aliases": [
+            "Bayesian Neural Network",
+            "Bayesian Neural Network (BNN)",
+            "Bayesian Neural Networks",
+        ],
         "acronym_expansions": ["BNN: Bayesian Neural Network"],
         "discipline": "machine_learning",
         "definition": "Probabilistic neural network placing a prior distribution over weights and inferring a posterior distribution for epistemic uncertainty quantification.",
         "mechanism_summary": "Computes or approximates p(w|D) via variational inference, Laplace approximation, or MCMC and marginalizes predictions over weight samples.",
         "inputs_outputs": "Inputs: prior p(w), data D, query x -> Outputs: predictive distribution p(y|x,D) with epistemic uncertainty.",
         "governing_assumptions": "Specified weight prior; tractable posterior approximation (VI/MCMC/Laplace).",
-        "related_terms": ["bayesian", "posterior", "prior", "variational", "uncertainty", "elbo", "mcmc", "laplace"],
-        "disambiguation_clues": ["bayesian", "posterior", "prior", "uncertainty", "variational", "elbo", "mcmc", "kl divergence"],
+        "related_terms": [
+            "bayesian",
+            "posterior",
+            "prior",
+            "variational",
+            "uncertainty",
+            "elbo",
+            "mcmc",
+            "laplace",
+        ],
+        "disambiguation_clues": [
+            "bayesian",
+            "posterior",
+            "prior",
+            "uncertainty",
+            "variational",
+            "elbo",
+            "mcmc",
+            "kl divergence",
+        ],
     },
     # 6. Softmax & Boltzmann (Section 3.5, 10, 12)
     {
         "term": "Softmax",
         "canonical_key": "softmax distribution",
         "preferred_name": "Softmax Distribution / Normalization",
-        "aliases": ["Softmax", "Softmax Distribution", "Softmax Function", "Gibbs Softmax", "Boltzmann-Gibbs Softmax", "Normalized Exponential"],
+        "aliases": [
+            "Softmax",
+            "Softmax Distribution",
+            "Softmax Function",
+            "Gibbs Softmax",
+            "Boltzmann-Gibbs Softmax",
+            "Normalized Exponential",
+        ],
         "acronym_expansions": [],
         "discipline": "machine_learning",
         "definition": "Exponential-family normalization mapping a real-valued score/logit vector z and positive temperature T onto the probability simplex: p_i = exp(z_i/T) / sum_j exp(z_j/T).",
         "mechanism_summary": "Exponentiates temperature-scaled scores and divides by partition sum Z = sum_j exp(z_j/T).",
         "inputs_outputs": "Inputs: real vector z in R^n, temperature T > 0 -> Outputs: categorical probability vector p in Delta^(n-1).",
         "governing_assumptions": "Finite normalization constant; positive temperature T > 0; fixed alternative utilities (independence of irrelevant alternatives).",
-        "related_terms": ["logit", "temperature", "cross-entropy", "categorical", "simplex", "partition function", "attention", "boltzmann"],
-        "disambiguation_clues": ["softmax", "logit", "temperature", "attention", "cross-entropy", "categorical", "simplex"],
+        "related_terms": [
+            "logit",
+            "temperature",
+            "cross-entropy",
+            "categorical",
+            "simplex",
+            "partition function",
+            "attention",
+            "boltzmann",
+        ],
+        "disambiguation_clues": [
+            "softmax",
+            "logit",
+            "temperature",
+            "attention",
+            "cross-entropy",
+            "categorical",
+            "simplex",
+        ],
     },
     {
         "term": "Boltzmann",
         "canonical_key": "boltzmann distribution",
         "preferred_name": "Boltzmann (Gibbs) Distribution",
-        "aliases": ["Boltzmann Distribution", "Gibbs Distribution", "Canonical Ensemble Distribution", "Boltzmann-Gibbs Distribution"],
+        "aliases": [
+            "Boltzmann Distribution",
+            "Gibbs Distribution",
+            "Canonical Ensemble Distribution",
+            "Boltzmann-Gibbs Distribution",
+        ],
         "acronym_expansions": [],
         "discipline": "statistical_physics",
         "definition": "Equilibrium probability distribution over microstates with energies E_i at temperature T_phys: P_i = exp(-E_i / (k_B T_phys)) / sum_j exp(-E_j / (k_B T_phys)).",
         "mechanism_summary": "Assigns probability proportional to Boltzmann factor exp(-beta * E_i) normalized by canonical partition function Z(beta).",
         "inputs_outputs": "Inputs: state energies E_i, temperature T_phys > 0, Boltzmann constant k_B > 0 -> Outputs: equilibrium state probabilities P_i.",
         "governing_assumptions": "Thermal equilibrium with heat bath; finite canonical partition function Z; positive absolute temperature.",
-        "related_terms": ["energy", "partition function", "gibbs", "canonical ensemble", "temperature", "entropy", "free energy", "softmax"],
-        "disambiguation_clues": ["boltzmann", "gibbs", "energy", "partition function", "hamiltonian", "equilibrium", "thermodynamic", "canonical ensemble"],
+        "related_terms": [
+            "energy",
+            "partition function",
+            "gibbs",
+            "canonical ensemble",
+            "temperature",
+            "entropy",
+            "free energy",
+            "softmax",
+        ],
+        "disambiguation_clues": [
+            "boltzmann",
+            "gibbs",
+            "energy",
+            "partition function",
+            "hamiltonian",
+            "equilibrium",
+            "thermodynamic",
+            "canonical ensemble",
+        ],
     },
 ]
 
@@ -394,7 +921,9 @@ class ResolutionOutcome:
 class EntityResolver:
     """Indexed, conservative canonical concept resolver and sense disambiguator."""
 
-    def __init__(self, store: ConsolidationStore, config: ConsolidatorConfig | None = None) -> None:
+    def __init__(
+        self, store: ConsolidationStore, config: ConsolidatorConfig | None = None
+    ) -> None:
         self.store = store
         self.config = config or ConsolidatorConfig()
 
@@ -420,7 +949,9 @@ class EntityResolver:
                     "acronym_expansions": item.get("acronym_expansions", []),
                     "disciplines": [item["discipline"]],
                     "definition": item["definition"],
-                    "distinguishing_characteristics": item.get("disambiguation_clues", []),
+                    "distinguishing_characteristics": item.get(
+                        "disambiguation_clues", []
+                    ),
                     "disambiguation_context": item.get("mechanism_summary", ""),
                     "verification_status": "verified_conditional",
                     "processing_state": "verified_conditional",
@@ -469,7 +1000,9 @@ class EntityResolver:
         base_name, acronym = extract_base_and_acronym(raw)
         norm_key = normalize_concept_key(raw)
         if not norm_key:
-            return ResolutionOutcome(status="skipped_noise", noise_reason="empty_normalized_key")
+            return ResolutionOutcome(
+                status="skipped_noise", noise_reason="empty_normalized_key"
+            )
 
         full_ctx = " ".join(
             [
@@ -484,9 +1017,15 @@ class EntityResolver:
         # 1. Check explicit multi-sense ambiguous term registry first (prevents polysemy absorption!)
         sense_candidates = self._find_matching_senses(raw, base_name, acronym, norm_key)
         if sense_candidates:
-            best_sense, best_score, second_score = self._score_senses(sense_candidates, full_ctx, inferred_discs)
+            best_sense, best_score, second_score = self._score_senses(
+                sense_candidates, full_ctx, inferred_discs
+            )
             # Clear disambiguation winner?
-            if best_sense is not None and best_score >= 2.0 and (best_score - second_score) >= 1.0:
+            if (
+                best_sense is not None
+                and best_score >= 2.0
+                and (best_score - second_score) >= 1.0
+            ):
                 cid = best_sense["canonical_id"]
                 self.store.upsert_canonical_concept(
                     {
@@ -494,7 +1033,9 @@ class EntityResolver:
                         "preferred_name": best_sense["preferred_name"],
                         "normalized_key": norm_key,
                         "aliases": [raw],
-                        "acronym_expansions": [f"{acronym}: {base_name}"] if acronym else [],
+                        "acronym_expansions": [f"{acronym}: {base_name}"]
+                        if acronym
+                        else [],
                         "disciplines": [best_sense["discipline"]] + inferred_discs,
                         "supporting_papers": [paper_hash] if paper_hash else [],
                         "source_entities": [raw],
@@ -553,18 +1094,27 @@ class EntityResolver:
         if exact_matches:
             # Check domain/definition compatibility to prevent accidental polysemy absorption
             best_cc, compat_score, incompatible = self._pick_compatible_canonical(
-                exact_matches, definition=definition, inferred_discs=inferred_discs, full_ctx=full_ctx
+                exact_matches,
+                definition=definition,
+                inferred_discs=inferred_discs,
+                full_ctx=full_ctx,
             )
             if best_cc is not None and not incompatible:
                 cid = best_cc["canonical_id"]
-                rel = "ALIAS_OF" if raw.lower() != best_cc["preferred_name"].lower() else "INSTANCE_OF"
+                rel = (
+                    "ALIAS_OF"
+                    if raw.lower() != best_cc["preferred_name"].lower()
+                    else "INSTANCE_OF"
+                )
                 self.store.upsert_canonical_concept(
                     {
                         "canonical_id": cid,
                         "preferred_name": best_cc["preferred_name"],
                         "normalized_key": norm_key,
                         "aliases": [raw],
-                        "acronym_expansions": [f"{acronym}: {base_name}"] if acronym else [],
+                        "acronym_expansions": [f"{acronym}: {base_name}"]
+                        if acronym
+                        else [],
                         "disciplines": inferred_discs,
                         "definition": definition,
                         "supporting_papers": [paper_hash] if paper_hash else [],
@@ -601,7 +1151,9 @@ class EntityResolver:
                     "preferred_name": f"{base_name} ({disc_tag.replace('_', ' ')})",
                     "normalized_key": norm_key,
                     "aliases": [raw],
-                    "acronym_expansions": [f"{acronym}: {base_name}"] if acronym else [],
+                    "acronym_expansions": [f"{acronym}: {base_name}"]
+                    if acronym
+                    else [],
                     "disciplines": inferred_discs or [disc_tag],
                     "definition": definition,
                     "supporting_papers": [paper_hash] if paper_hash else [],
@@ -611,7 +1163,15 @@ class EntityResolver:
                 }
             )
             # Register senses for both old and new canonicals so future lookups surface ambiguity
-            for cc in (exact_matches[0], {"canonical_id": new_cid, "preferred_name": base_name, "disciplines": [disc_tag], "definition": definition}):
+            for cc in (
+                exact_matches[0],
+                {
+                    "canonical_id": new_cid,
+                    "preferred_name": base_name,
+                    "disciplines": [disc_tag],
+                    "definition": definition,
+                },
+            ):
                 self.store.upsert_concept_sense(
                     {
                         "term": base_name,
@@ -657,7 +1217,9 @@ class EntityResolver:
                         "preferred_name": cand["preferred_name"],
                         "normalized_key": cand["normalized_key"],
                         "aliases": [raw],
-                        "acronym_expansions": [f"{acronym}: {base_name}"] if acronym else [],
+                        "acronym_expansions": [f"{acronym}: {base_name}"]
+                        if acronym
+                        else [],
                         "disciplines": inferred_discs,
                         "supporting_papers": [paper_hash] if paper_hash else [],
                         "source_entities": [raw],
@@ -687,7 +1249,11 @@ class EntityResolver:
             # Check strong similarity WITHOUT auto-merging -> CANDIDATE_SAME_AS!
             name_sim = _token_jaccard(base_name, cand["preferred_name"])
             def_sim = _token_jaccard(definition, cand.get("definition", ""))
-            disc_ok = not inferred_discs or not cand.get("disciplines") or bool(set(inferred_discs) & set(cand["disciplines"]))
+            disc_ok = (
+                not inferred_discs
+                or not cand.get("disciplines")
+                or bool(set(inferred_discs) & set(cand["disciplines"]))
+            )
             if disc_ok and (name_sim >= 0.65 or (name_sim >= 0.45 and def_sim >= 0.35)):
                 # Optional bounded LLM adjudication if explicitly enabled
                 adjudicated_same = False
@@ -703,9 +1269,13 @@ class EntityResolver:
                         "canonical_id": cid,
                         "relation_type": "CANDIDATE_SAME_AS",
                         "confidence": round(max(name_sim, def_sim), 3),
-                        "match_method": "llm_adjudicated_candidate" if adjudicated_same else "lexical_definition_candidate",
+                        "match_method": "llm_adjudicated_candidate"
+                        if adjudicated_same
+                        else "lexical_definition_candidate",
                         "evidence_papers": [paper_hash] if paper_hash else [],
-                        "creation_method": "llm_proposed" if adjudicated_same else "semantic_candidate",
+                        "creation_method": "llm_proposed"
+                        if adjudicated_same
+                        else "semantic_candidate",
                         "verification_status": "candidate_available",
                     }
                 )
@@ -714,10 +1284,14 @@ class EntityResolver:
                 self.store.upsert_canonical_concept(
                     {
                         "canonical_id": own_cid,
-                        "preferred_name": base_name if not acronym else f"{base_name} ({acronym})",
+                        "preferred_name": base_name
+                        if not acronym
+                        else f"{base_name} ({acronym})",
                         "normalized_key": norm_key,
                         "aliases": [raw],
-                        "acronym_expansions": [f"{acronym}: {base_name}"] if acronym else [],
+                        "acronym_expansions": [f"{acronym}: {base_name}"]
+                        if acronym
+                        else [],
                         "disciplines": inferred_discs,
                         "definition": definition,
                         "supporting_papers": [paper_hash] if paper_hash else [],
@@ -786,10 +1360,14 @@ class EntityResolver:
                         "term": acronym,
                         "normalized_term": acronym.lower(),
                         "canonical_id": new_cid,
-                        "discipline": inferred_discs[0] if inferred_discs else "general",
+                        "discipline": inferred_discs[0]
+                        if inferred_discs
+                        else "general",
                         "mechanism_summary": definition[:280],
                         "related_terms": informative_tokens(base_name)[:8],
-                        "disambiguation_clues": informative_tokens(base_name + " " + definition)[:10],
+                        "disambiguation_clues": informative_tokens(
+                            base_name + " " + definition
+                        )[:10],
                         "supporting_papers": [paper_hash] if paper_hash else [],
                     }
                 )
@@ -830,7 +1408,9 @@ class EntityResolver:
                 "is_lexical_noise": noisy,
                 "noise_reason": reason or None,
                 "ambiguous": ambiguous,
-                "resolution_status": "ambiguous_multiple_senses" if ambiguous else "disambiguated",
+                "resolution_status": "ambiguous_multiple_senses"
+                if ambiguous
+                else "disambiguated",
                 "senses": [
                     {
                         **s,
@@ -838,7 +1418,9 @@ class EntityResolver:
                     }
                     for sc, s in ranked_senses
                 ],
-                "canonical_matches": self.store.search_canonical_concepts(base_name, limit=6),
+                "canonical_matches": self.store.search_canonical_concepts(
+                    base_name, limit=6
+                ),
                 "note": (
                     "Multiple distinct scientific senses exist for this term; inspect discipline, "
                     "mechanism_summary, and governing_assumptions rather than conflating senses."
@@ -854,8 +1436,11 @@ class EntityResolver:
             "normalized_key": norm_key,
             "is_lexical_noise": noisy,
             "noise_reason": reason or None,
-            "ambiguous": len(canonicals) > 1 and canonicals[0]["normalized_key"] != norm_key,
-            "resolution_status": "resolved_canonical" if canonicals else "unresolved_in_consolidation_layer",
+            "ambiguous": len(canonicals) > 1
+            and canonicals[0]["normalized_key"] != norm_key,
+            "resolution_status": "resolved_canonical"
+            if canonicals
+            else "unresolved_in_consolidation_layer",
             "senses": [],
             "canonical_matches": canonicals,
             "source_assignments": assignments,
@@ -874,14 +1459,24 @@ class EntityResolver:
                     found.append(item)
 
         # Direct term lookup (e.g., "Diffusion", "Consolidation", "Replay", "LBA", "BNN")
-        for probe in filter(None, {raw.lower(), base_name.lower(), norm_key, (acronym or "").lower()}):
+        for probe in filter(
+            None, {raw.lower(), base_name.lower(), norm_key, (acronym or "").lower()}
+        ):
             _add(self.store.get_senses_for_term(probe))
 
         # Check head-word ambiguity (e.g., "LBA Indirection" -> LBA, "Anti-Replay Protection" -> replay, "Memory Consolidation" -> consolidation)
         if not found:
             toks = re.findall(r"[A-Za-z0-9]+", raw.lower())
             for tok in toks:
-                if tok in ("diffusion", "consolidation", "replay", "lba", "bnn", "softmax", "boltzmann"):
+                if tok in (
+                    "diffusion",
+                    "consolidation",
+                    "replay",
+                    "lba",
+                    "bnn",
+                    "softmax",
+                    "boltzmann",
+                ):
                     _add(self.store.get_senses_for_term(tok))
         return found
 
@@ -946,11 +1541,14 @@ class EntityResolver:
     ) -> bool:
         """Optional bounded local/LAN Ollama adjudication (strictly off by default)."""
         ctrl = self.store.get_control()
-        if int(ctrl.get("llm_calls_last_hour", 0)) >= self.config.llm_max_calls_per_hour:
+        if (
+            int(ctrl.get("llm_calls_last_hour", 0))
+            >= self.config.llm_max_calls_per_hour
+        ):
             return False
         prompt = (
             "Determine if these two scientific concepts denote the SAME canonical scientific entity "
-            "(not merely similar or related). Reply ONLY with JSON: {\"same_entity\": true|false}.\n"
+            '(not merely similar or related). Reply ONLY with JSON: {"same_entity": true|false}.\n'
             f"Concept A: {source_name} — {source_def[:300]}\n"
             f"Concept B: {candidate['preferred_name']} — {(candidate.get('definition') or '')[:300]}\n"
         )

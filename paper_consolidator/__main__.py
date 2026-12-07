@@ -22,13 +22,17 @@ def main() -> int:
     )
     sub = parser.add_subparsers(dest="cmd")
 
-    p_serve = sub.add_parser("serve", help="Run continuous incremental consolidation daemon.")
+    p_serve = sub.add_parser(
+        "serve", help="Run continuous incremental consolidation daemon."
+    )
     p_serve.add_argument("--batch-size", type=int, default=None)
     p_serve.add_argument("--rate-per-min", type=float, default=None)
     p_serve.add_argument("--no-neo4j-sync", action="store_true")
     p_serve.add_argument("--llm-enabled", action="store_true")
 
-    p_once = sub.add_parser("run-once", help="Consolidate one incremental batch and exit.")
+    p_once = sub.add_parser(
+        "run-once", help="Consolidate one incremental batch and exit."
+    )
     p_once.add_argument("--batch-size", type=int, default=25)
     p_once.add_argument("--no-neo4j-sync", action="store_true")
 
@@ -38,15 +42,21 @@ def main() -> int:
     )
     p_seed.add_argument("--no-neo4j-sync", action="store_true")
 
-    p_prov = sub.add_parser("reconcile-provenance", help="Run bounded source provenance reconciliation.")
+    p_prov = sub.add_parser(
+        "reconcile-provenance", help="Run bounded source provenance reconciliation."
+    )
     p_prov.add_argument("--limit", type=int, default=250)
     p_prov.add_argument("--no-hash-verify", action="store_true")
 
-    sub.add_parser("status", help="Show consolidation coverage and service status JSON.")
+    sub.add_parser(
+        "status", help="Show consolidation coverage and service status JSON."
+    )
     sub.add_parser("pause", help="Pause running consolidation loop.")
     sub.add_parser("resume", help="Resume paused consolidation loop.")
 
-    p_cfg = sub.add_parser("configure", help="Update live consolidation rate/batch/LLM settings.")
+    p_cfg = sub.add_parser(
+        "configure", help="Update live consolidation rate/batch/LLM settings."
+    )
     p_cfg.add_argument("--rate-per-min", type=float, default=None)
     p_cfg.add_argument("--batch-size", type=int, default=None)
     p_cfg.add_argument("--llm-enabled", choices=["true", "false"], default=None)

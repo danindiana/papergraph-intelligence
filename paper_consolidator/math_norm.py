@@ -154,7 +154,11 @@ def normalize_math_expression(
     nc_set = set(noncommutative_symbols or [])
 
     # Reject expressions that still contain unparsed LaTeX commands or unsafe tokens
-    if not norm_str or "\\" in norm_str or any(bad in norm_str for bad in ("__", "import", "lambda", ";")):
+    if (
+        not norm_str
+        or "\\" in norm_str
+        or any(bad in norm_str for bad in ("__", "import", "lambda", ";"))
+    ):
         return {
             "raw_latex": raw_latex,
             "normalized_expr": norm_str,
@@ -168,7 +172,19 @@ def normalize_math_expression(
 
     # Pre-declare symbols found in the normalized string so SymPy respects commutativity
     ident_re = re.compile(r"\b[A-Za-z][A-Za-z0-9_]*\b")
-    reserved = {"exp", "log", "sin", "cos", "tan", "tanh", "sqrt", "Abs", "pi", "oo", "E"}
+    reserved = {
+        "exp",
+        "log",
+        "sin",
+        "cos",
+        "tan",
+        "tanh",
+        "sqrt",
+        "Abs",
+        "pi",
+        "oo",
+        "E",
+    }
     local_dict: dict[str, Any] = {
         "exp": sp.exp,
         "log": sp.log,
@@ -188,10 +204,17 @@ def normalize_math_expression(
         local_dict[tok] = sp.Symbol(tok, commutative=is_comm)
 
     try:
-        expr = parse_expr(norm_str, local_dict=local_dict, transformations=_TRANSFORMATIONS, evaluate=True)
+        expr = parse_expr(
+            norm_str,
+            local_dict=local_dict,
+            transformations=_TRANSFORMATIONS,
+            evaluate=True,
+        )
         simplified = sp.simplify(expr)
         free_syms = sorted((str(sym) for sym in simplified.free_symbols), key=str)
-        free_vars = [v for v in free_syms if v not in bound_vars and not v.startswith("SUM_")]
+        free_vars = [
+            v for v in free_syms if v not in bound_vars and not v.startswith("SUM_")
+        ]
 
         # Alpha-equivalence canonicalization: rename free symbols deterministically in traversal order
         ordered_syms: list[sp.Symbol] = []
@@ -251,9 +274,25 @@ def verify_symbolic_mapping(
     pos_set = set(positive_symbols or [])
     nc_set = set(noncommutative_symbols or [])
 
-    all_text = " ".join([source_expr_str, target_expr_str] + list(substitution_map.keys()) + list(substitution_map.values()))
+    all_text = " ".join(
+        [source_expr_str, target_expr_str]
+        + list(substitution_map.keys())
+        + list(substitution_map.values())
+    )
     ident_re = re.compile(r"\b[A-Za-z][A-Za-z0-9_]*\b")
-    reserved = {"exp", "log", "sin", "cos", "tan", "tanh", "sqrt", "Abs", "pi", "oo", "Sum"}
+    reserved = {
+        "exp",
+        "log",
+        "sin",
+        "cos",
+        "tan",
+        "tanh",
+        "sqrt",
+        "Abs",
+        "pi",
+        "oo",
+        "Sum",
+    }
 
     local_dict: dict[str, Any] = {
         "exp": sp.exp,
@@ -279,13 +318,21 @@ def verify_symbolic_mapping(
             local_dict[tok] = sp.Symbol(tok, real=True)
 
     try:
-        src = parse_expr(source_expr_str, local_dict=local_dict, transformations=_TRANSFORMATIONS)
-        tgt = parse_expr(target_expr_str, local_dict=local_dict, transformations=_TRANSFORMATIONS)
+        src = parse_expr(
+            source_expr_str, local_dict=local_dict, transformations=_TRANSFORMATIONS
+        )
+        tgt = parse_expr(
+            target_expr_str, local_dict=local_dict, transformations=_TRANSFORMATIONS
+        )
 
         subs_parsed = {}
         for k, v in substitution_map.items():
-            k_sym = parse_expr(k, local_dict=local_dict, transformations=_TRANSFORMATIONS)
-            v_expr = parse_expr(v, local_dict=local_dict, transformations=_TRANSFORMATIONS)
+            k_sym = parse_expr(
+                k, local_dict=local_dict, transformations=_TRANSFORMATIONS
+            )
+            v_expr = parse_expr(
+                v, local_dict=local_dict, transformations=_TRANSFORMATIONS
+            )
             subs_parsed[k_sym] = v_expr
 
         mapped_src = src.subs(subs_parsed)
@@ -329,7 +376,10 @@ def extract_latex_expressions(text: str, *, limit: int = 8) -> list[str]:
         if not raw or len(raw) < 4 or len(raw) > 220:
             continue
         # Require at least one mathematical operator or relation
-        if not any(op in raw for op in ("=", "\\frac", "\\sum", "\\exp", "\\log", "^", "/", "+", "-")):
+        if not any(
+            op in raw
+            for op in ("=", "\\frac", "\\sum", "\\exp", "\\log", "^", "/", "+", "-")
+        ):
             continue
         if raw not in seen:
             seen.add(raw)

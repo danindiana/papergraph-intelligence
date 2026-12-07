@@ -336,13 +336,22 @@ def _jloads(val: str | None, default: Any) -> Any:
         return default
 
 
-def _merge_unique_list(existing: list[Any], additions: list[Any], *, limit: int = 200) -> list[Any]:
+def _merge_unique_list(
+    existing: list[Any], additions: list[Any], *, limit: int = 200
+) -> list[Any]:
     out = list(existing)
-    seen = {json.dumps(x, sort_keys=True) if isinstance(x, (dict, list)) else str(x).lower() for x in out}
+    seen = {
+        json.dumps(x, sort_keys=True) if isinstance(x, (dict, list)) else str(x).lower()
+        for x in out
+    }
     for item in additions:
         if item is None or item == "":
             continue
-        k = json.dumps(item, sort_keys=True) if isinstance(item, (dict, list)) else str(item).lower()
+        k = (
+            json.dumps(item, sort_keys=True)
+            if isinstance(item, (dict, list))
+            else str(item).lower()
+        )
         if k not in seen:
             seen.add(k)
             out.append(item)
@@ -418,7 +427,9 @@ class ConsolidationStore:
             }
         conn = self._connect()
         try:
-            row = conn.execute("SELECT * FROM consolidation_control WHERE id = 1").fetchone()
+            row = conn.execute(
+                "SELECT * FROM consolidation_control WHERE id = 1"
+            ).fetchone()
             if not row:
                 return {"service_state": "stopped", "paused": False}
             d = dict(row)
@@ -430,10 +441,21 @@ class ConsolidationStore:
 
     def update_control(self, **fields: Any) -> dict[str, Any]:
         allowed = {
-            "service_state", "paused", "rate_limit_per_min", "backfill_batch_size",
-            "llm_enabled", "ollama_url", "ollama_model", "schema_version", "algo_version",
-            "current_task", "last_checkpoint_at", "last_heartbeat_at", "papers_per_min",
-            "llm_calls_total", "llm_calls_last_hour",
+            "service_state",
+            "paused",
+            "rate_limit_per_min",
+            "backfill_batch_size",
+            "llm_enabled",
+            "ollama_url",
+            "ollama_model",
+            "schema_version",
+            "algo_version",
+            "current_task",
+            "last_checkpoint_at",
+            "last_heartbeat_at",
+            "papers_per_min",
+            "llm_calls_total",
+            "llm_calls_last_hour",
         }
         updates = {k: v for k, v in fields.items() if k in allowed}
         if not updates:
@@ -453,12 +475,19 @@ class ConsolidationStore:
             conn.close()
         return self.get_control()
 
-    def log_activity(self, event_type: str, summary: str, details: dict[str, Any] | None = None) -> None:
+    def log_activity(
+        self, event_type: str, summary: str, details: dict[str, Any] | None = None
+    ) -> None:
         conn = self._connect()
         try:
             conn.execute(
                 "INSERT INTO activity_log (timestamp, event_type, summary, details_json) VALUES (?, ?, ?, ?)",
-                (now_iso(), event_type, summary, json.dumps(details or {}, ensure_ascii=False)),
+                (
+                    now_iso(),
+                    event_type,
+                    summary,
+                    json.dumps(details or {}, ensure_ascii=False),
+                ),
             )
             # Keep log bounded to last 500 events
             conn.execute(
@@ -538,9 +567,12 @@ class ConsolidationStore:
         conn = self._connect()
         try:
             existing = conn.execute(
-                "SELECT attempts FROM paper_checkpoints WHERE paper_hash = ?", (paper_hash,)
+                "SELECT attempts FROM paper_checkpoints WHERE paper_hash = ?",
+                (paper_hash,),
             ).fetchone()
-            attempts = (int(existing["attempts"]) if existing else 0) + (1 if increment_attempts else 0)
+            attempts = (int(existing["attempts"]) if existing else 0) + (
+                1 if increment_attempts else 0
+            )
             conn.execute(
                 """
                 INSERT INTO paper_checkpoints (
@@ -701,8 +733,15 @@ class ConsolidationStore:
                 new_defn = (concept.get("definition") or "").strip()
                 if len(new_defn) > len(defn):
                     defn = new_defn
-                disambig = concept.get("disambiguation_context") or existing["disambiguation_context"] or ""
-                vstatus = concept.get("verification_status") or existing["verification_status"]
+                disambig = (
+                    concept.get("disambiguation_context")
+                    or existing["disambiguation_context"]
+                    or ""
+                )
+                vstatus = (
+                    concept.get("verification_status")
+                    or existing["verification_status"]
+                )
                 pstate = concept.get("processing_state") or existing["processing_state"]
                 amb = float(
                     concept["ambiguity_score"]
@@ -755,11 +794,19 @@ class ConsolidationStore:
                 )
             else:
                 aliases = _merge_unique_list([], concept.get("aliases") or [])
-                acronyms = _merge_unique_list([], concept.get("acronym_expansions") or [])
+                acronyms = _merge_unique_list(
+                    [], concept.get("acronym_expansions") or []
+                )
                 disciplines = _merge_unique_list([], concept.get("disciplines") or [])
-                chars = _merge_unique_list([], concept.get("distinguishing_characteristics") or [])
-                papers = _merge_unique_list([], concept.get("supporting_papers") or [], limit=500)
-                entities = _merge_unique_list([], concept.get("source_entities") or [], limit=500)
+                chars = _merge_unique_list(
+                    [], concept.get("distinguishing_characteristics") or []
+                )
+                papers = _merge_unique_list(
+                    [], concept.get("supporting_papers") or [], limit=500
+                )
+                entities = _merge_unique_list(
+                    [], concept.get("source_entities") or [], limit=500
+                )
                 dom_div = round(min(1.0, len(disciplines) / 4.0), 3)
                 conn.execute(
                     """
@@ -810,7 +857,9 @@ class ConsolidationStore:
             "acronym_expansions": _jloads(row["acronym_expansions_json"], []),
             "disciplines": _jloads(row["disciplines_json"], []),
             "definition": row["definition"],
-            "distinguishing_characteristics": _jloads(row["distinguishing_chars_json"], []),
+            "distinguishing_characteristics": _jloads(
+                row["distinguishing_chars_json"], []
+            ),
             "disambiguation_context": row["disambiguation_context"],
             "verification_status": row["verification_status"],
             "processing_state": row["processing_state"],
@@ -831,7 +880,8 @@ class ConsolidationStore:
         conn = self._connect()
         try:
             rows = conn.execute(
-                "SELECT * FROM canonical_concepts WHERE normalized_key = ?", (normalized_key,)
+                "SELECT * FROM canonical_concepts WHERE normalized_key = ?",
+                (normalized_key,),
             ).fetchall()
             return [self._hydrate_canonical(r) for r in rows]
         finally:
@@ -843,13 +893,16 @@ class ConsolidationStore:
         conn = self._connect()
         try:
             row = conn.execute(
-                "SELECT * FROM canonical_concepts WHERE canonical_id = ?", (canonical_id,)
+                "SELECT * FROM canonical_concepts WHERE canonical_id = ?",
+                (canonical_id,),
             ).fetchone()
             return self._hydrate_canonical(row) if row else None
         finally:
             conn.close()
 
-    def search_canonical_concepts(self, query: str, limit: int = 15) -> list[dict[str, Any]]:
+    def search_canonical_concepts(
+        self, query: str, limit: int = 15
+    ) -> list[dict[str, Any]]:
         if not self.available() or not query.strip():
             return []
         q = query.strip().lower()
@@ -886,7 +939,8 @@ class ConsolidationStore:
         conn = self._connect()
         try:
             existing = conn.execute(
-                "SELECT supporting_papers_json FROM concept_senses WHERE sense_id = ?", (sid,)
+                "SELECT supporting_papers_json FROM concept_senses WHERE sense_id = ?",
+                (sid,),
             ).fetchone()
             papers = _merge_unique_list(
                 _jloads(existing["supporting_papers_json"], []) if existing else [],
@@ -922,7 +976,9 @@ class ConsolidationStore:
                     sense.get("inputs_outputs", ""),
                     sense.get("governing_assumptions", ""),
                     json.dumps(sense.get("related_terms") or [], ensure_ascii=False),
-                    json.dumps(sense.get("disambiguation_clues") or [], ensure_ascii=False),
+                    json.dumps(
+                        sense.get("disambiguation_clues") or [], ensure_ascii=False
+                    ),
                     json.dumps(papers, ensure_ascii=False),
                     sense.get("verification_status", "candidate_available"),
                     ts,
@@ -1044,7 +1100,9 @@ class ConsolidationStore:
         finally:
             conn.close()
 
-    def get_assignments_for_source(self, source_concept_name: str) -> list[dict[str, Any]]:
+    def get_assignments_for_source(
+        self, source_concept_name: str
+    ) -> list[dict[str, Any]]:
         if not self.available():
             return []
         conn = self._connect()
@@ -1128,7 +1186,9 @@ class ConsolidationStore:
             return []
         conn = self._connect()
         try:
-            rows = conn.execute("SELECT * FROM scientific_primitives ORDER BY is_seed DESC, name ASC").fetchall()
+            rows = conn.execute(
+                "SELECT * FROM scientific_primitives ORDER BY is_seed DESC, name ASC"
+            ).fetchall()
             return [
                 {
                     "primitive_id": r["primitive_id"],
@@ -1156,16 +1216,44 @@ class ConsolidationStore:
                 "SELECT * FROM formal_mechanisms WHERE mechanism_id = ?", (mid,)
             ).fetchone()
             if existing:
-                aliases = _merge_unique_list(_jloads(existing["aliases_json"], []), mech.get("aliases") or [])
-                domains = _merge_unique_list(_jloads(existing["applicable_domains_json"], []), mech.get("applicable_domains") or [])
-                src_ent = _merge_unique_list(_jloads(existing["source_entities_json"], []), mech.get("source_entities") or [])
-                src_psg = _merge_unique_list(_jloads(existing["source_passages_json"], []), mech.get("source_passages") or [])
-                cand_eq = _merge_unique_list(_jloads(existing["candidate_equivalences_json"], []), mech.get("candidate_equivalences") or [])
-                lims = _merge_unique_list(_jloads(existing["known_limitations_json"], []), mech.get("known_limitations") or [])
-                impls = _merge_unique_list(_jloads(existing["implementation_refs_json"], []), mech.get("implementation_references") or [])
-                assumptions = _merge_unique_list(_jloads(existing["assumptions_json"], []), mech.get("assumptions") or [])
-                invariants = _merge_unique_list(_jloads(existing["invariants_json"], []), mech.get("invariants") or [])
-                equations = _merge_unique_list(_jloads(existing["equations_json"], []), mech.get("equations") or [])
+                aliases = _merge_unique_list(
+                    _jloads(existing["aliases_json"], []), mech.get("aliases") or []
+                )
+                domains = _merge_unique_list(
+                    _jloads(existing["applicable_domains_json"], []),
+                    mech.get("applicable_domains") or [],
+                )
+                src_ent = _merge_unique_list(
+                    _jloads(existing["source_entities_json"], []),
+                    mech.get("source_entities") or [],
+                )
+                src_psg = _merge_unique_list(
+                    _jloads(existing["source_passages_json"], []),
+                    mech.get("source_passages") or [],
+                )
+                cand_eq = _merge_unique_list(
+                    _jloads(existing["candidate_equivalences_json"], []),
+                    mech.get("candidate_equivalences") or [],
+                )
+                lims = _merge_unique_list(
+                    _jloads(existing["known_limitations_json"], []),
+                    mech.get("known_limitations") or [],
+                )
+                impls = _merge_unique_list(
+                    _jloads(existing["implementation_refs_json"], []),
+                    mech.get("implementation_references") or [],
+                )
+                assumptions = _merge_unique_list(
+                    _jloads(existing["assumptions_json"], []),
+                    mech.get("assumptions") or [],
+                )
+                invariants = _merge_unique_list(
+                    _jloads(existing["invariants_json"], []),
+                    mech.get("invariants") or [],
+                )
+                equations = _merge_unique_list(
+                    _jloads(existing["equations_json"], []), mech.get("equations") or []
+                )
                 conn.execute(
                     """
                     UPDATE formal_mechanisms SET
@@ -1187,24 +1275,53 @@ class ConsolidationStore:
                         json.dumps(aliases, ensure_ascii=False),
                         mech.get("description") or existing["description"],
                         mech.get("canonical_concept_id", ""),
-                        json.dumps(mech.get("input_types") or _jloads(existing["input_types_json"], []), ensure_ascii=False),
-                        json.dumps(mech.get("output_types") or _jloads(existing["output_types_json"], []), ensure_ascii=False),
-                        json.dumps(mech.get("parameters") or _jloads(existing["parameters_json"], []), ensure_ascii=False),
+                        json.dumps(
+                            mech.get("input_types")
+                            or _jloads(existing["input_types_json"], []),
+                            ensure_ascii=False,
+                        ),
+                        json.dumps(
+                            mech.get("output_types")
+                            or _jloads(existing["output_types_json"], []),
+                            ensure_ascii=False,
+                        ),
+                        json.dumps(
+                            mech.get("parameters")
+                            or _jloads(existing["parameters_json"], []),
+                            ensure_ascii=False,
+                        ),
                         json.dumps(equations, ensure_ascii=False),
                         json.dumps(assumptions, ensure_ascii=False),
-                        json.dumps(mech.get("constraints") or _jloads(existing["constraints_json"], []), ensure_ascii=False),
+                        json.dumps(
+                            mech.get("constraints")
+                            or _jloads(existing["constraints_json"], []),
+                            ensure_ascii=False,
+                        ),
                         json.dumps(invariants, ensure_ascii=False),
-                        json.dumps(mech.get("computational_operations") or _jloads(existing["computational_ops_json"], []), ensure_ascii=False),
-                        json.dumps(mech.get("composition_graph") or _jloads(existing["composition_graph_json"], {}), ensure_ascii=False),
+                        json.dumps(
+                            mech.get("computational_operations")
+                            or _jloads(existing["computational_ops_json"], []),
+                            ensure_ascii=False,
+                        ),
+                        json.dumps(
+                            mech.get("composition_graph")
+                            or _jloads(existing["composition_graph_json"], {}),
+                            ensure_ascii=False,
+                        ),
                         mech.get("complexity", ""),
                         json.dumps(domains, ensure_ascii=False),
                         json.dumps(src_ent, ensure_ascii=False),
                         json.dumps(src_psg, ensure_ascii=False),
                         json.dumps(cand_eq, ensure_ascii=False),
                         json.dumps(lims, ensure_ascii=False),
-                        mech.get("verification_status") or existing["verification_status"],
+                        mech.get("verification_status")
+                        or existing["verification_status"],
                         json.dumps(impls, ensure_ascii=False),
-                        float(mech.get("fundamentality_score", existing["fundamentality_score"])),
+                        float(
+                            mech.get(
+                                "fundamentality_score", existing["fundamentality_score"]
+                            )
+                        ),
                         mech.get("version", ALGO_VERSION),
                         ts,
                         mid,
@@ -1237,16 +1354,34 @@ class ConsolidationStore:
                         json.dumps(mech.get("assumptions") or [], ensure_ascii=False),
                         json.dumps(mech.get("constraints") or [], ensure_ascii=False),
                         json.dumps(mech.get("invariants") or [], ensure_ascii=False),
-                        json.dumps(mech.get("computational_operations") or [], ensure_ascii=False),
-                        json.dumps(mech.get("composition_graph") or {}, ensure_ascii=False),
+                        json.dumps(
+                            mech.get("computational_operations") or [],
+                            ensure_ascii=False,
+                        ),
+                        json.dumps(
+                            mech.get("composition_graph") or {}, ensure_ascii=False
+                        ),
                         mech.get("complexity", ""),
-                        json.dumps(mech.get("applicable_domains") or [], ensure_ascii=False),
-                        json.dumps(mech.get("source_entities") or [], ensure_ascii=False),
-                        json.dumps(mech.get("source_passages") or [], ensure_ascii=False),
-                        json.dumps(mech.get("candidate_equivalences") or [], ensure_ascii=False),
-                        json.dumps(mech.get("known_limitations") or [], ensure_ascii=False),
+                        json.dumps(
+                            mech.get("applicable_domains") or [], ensure_ascii=False
+                        ),
+                        json.dumps(
+                            mech.get("source_entities") or [], ensure_ascii=False
+                        ),
+                        json.dumps(
+                            mech.get("source_passages") or [], ensure_ascii=False
+                        ),
+                        json.dumps(
+                            mech.get("candidate_equivalences") or [], ensure_ascii=False
+                        ),
+                        json.dumps(
+                            mech.get("known_limitations") or [], ensure_ascii=False
+                        ),
                         mech.get("verification_status", "candidate_available"),
-                        json.dumps(mech.get("implementation_references") or [], ensure_ascii=False),
+                        json.dumps(
+                            mech.get("implementation_references") or [],
+                            ensure_ascii=False,
+                        ),
                         float(mech.get("fundamentality_score", 0.0)),
                         mech.get("version", ALGO_VERSION),
                         ts,
@@ -1323,7 +1458,9 @@ class ConsolidationStore:
     def search_mechanisms(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
         if not self.available():
             return []
-        tokens = [t.lower() for t in (query or "").replace("-", " ").split() if len(t) >= 2]
+        tokens = [
+            t.lower() for t in (query or "").replace("-", " ").split() if len(t) >= 2
+        ]
         conn = self._connect()
         try:
             rows = conn.execute("SELECT * FROM formal_mechanisms").fetchall()
@@ -1349,8 +1486,21 @@ class ConsolidationStore:
                     if hits == 0:
                         continue
                     phrase_bonus = 2.0 if ql and ql in blob else 0.0
-                    name_bonus = 1.5 if ql and (ql in m["name"].lower() or any(ql in a.lower() for a in m["aliases"])) else 0.0
-                    score = (hits / len(tokens)) * 3.0 + phrase_bonus + name_bonus + m["fundamentality_score"]
+                    name_bonus = (
+                        1.5
+                        if ql
+                        and (
+                            ql in m["name"].lower()
+                            or any(ql in a.lower() for a in m["aliases"])
+                        )
+                        else 0.0
+                    )
+                    score = (
+                        (hits / len(tokens)) * 3.0
+                        + phrase_bonus
+                        + name_bonus
+                        + m["fundamentality_score"]
+                    )
                 m["retrieval_score"] = round(score, 3)
                 scored.append((score, m))
             scored.sort(key=lambda x: x[0], reverse=True)
@@ -1393,7 +1543,9 @@ class ConsolidationStore:
                     json.dumps(expr.get("free_variables") or [], ensure_ascii=False),
                     json.dumps(expr.get("bound_variables") or [], ensure_ascii=False),
                     expr.get("alpha_signature", ""),
-                    json.dumps(expr.get("domain_assumptions") or [], ensure_ascii=False),
+                    json.dumps(
+                        expr.get("domain_assumptions") or [], ensure_ascii=False
+                    ),
                     expr.get("parse_status", "unparsed"),
                     now_iso(),
                 ),
@@ -1440,7 +1592,8 @@ class ConsolidationStore:
         if cmethod not in RELATIONSHIP_CREATION_METHODS:
             cmethod = "semantic_candidate"
         rid = rel.get("rel_id") or stable_id(
-            "srel", f"{rel['source_type']}:{rel['source_id']}::{rtype}::{rel['target_type']}:{rel['target_id']}"
+            "srel",
+            f"{rel['source_type']}:{rel['source_id']}::{rtype}::{rel['target_type']}:{rel['target_id']}",
         )
         ts = now_iso()
         conn = self._connect()
@@ -1493,7 +1646,9 @@ class ConsolidationStore:
                     json.dumps(rel.get("conditions") or [], ensure_ascii=False),
                     json.dumps(rel.get("variable_mapping") or {}, ensure_ascii=False),
                     json.dumps(rel.get("parameter_mapping") or {}, ensure_ascii=False),
-                    json.dumps(rel.get("preserved_invariants") or [], ensure_ascii=False),
+                    json.dumps(
+                        rel.get("preserved_invariants") or [], ensure_ascii=False
+                    ),
                     json.dumps(rel.get("failure_conditions") or [], ensure_ascii=False),
                     rel.get("derivation", ""),
                     cmethod,
@@ -1603,7 +1758,9 @@ class ConsolidationStore:
         finally:
             conn.close()
 
-    def get_epistemic_for_entities(self, entity_names: list[str]) -> dict[str, dict[str, Any]]:
+    def get_epistemic_for_entities(
+        self, entity_names: list[str]
+    ) -> dict[str, dict[str, Any]]:
         if not self.available() or not entity_names:
             return {}
         unique = list(dict.fromkeys(entity_names))
@@ -1620,7 +1777,9 @@ class ConsolidationStore:
 
     # ── Coverage & Completeness Accounting (Section 18) ──────────────────────
 
-    def get_coverage_stats(self, *, total_source_papers: int | None = None) -> dict[str, Any]:
+    def get_coverage_stats(
+        self, *, total_source_papers: int | None = None
+    ) -> dict[str, Any]:
         if not self.available():
             return {
                 "available": False,
@@ -1643,14 +1802,20 @@ class ConsolidationStore:
             ).fetchall()
             prov_counts = {r["verification_status"]: int(r["cnt"]) for r in prov_rows}
             prov_total = sum(prov_counts.values())
-            prov_verified = prov_counts.get("source_verified", 0) + prov_counts.get("source_available", 0)
+            prov_verified = prov_counts.get("source_verified", 0) + prov_counts.get(
+                "source_available", 0
+            )
             prov_unresolved = prov_total - prov_verified
 
-            cc_total = conn.execute("SELECT COUNT(*) FROM canonical_concepts").fetchone()[0]
+            cc_total = conn.execute(
+                "SELECT COUNT(*) FROM canonical_concepts"
+            ).fetchone()[0]
             cc_ambiguous = conn.execute(
                 "SELECT COUNT(*) FROM canonical_concepts WHERE ambiguity_score >= 0.4"
             ).fetchone()[0]
-            senses_total = conn.execute("SELECT COUNT(*) FROM concept_senses").fetchone()[0]
+            senses_total = conn.execute(
+                "SELECT COUNT(*) FROM concept_senses"
+            ).fetchone()[0]
             ambiguous_terms = conn.execute(
                 "SELECT COUNT(*) FROM (SELECT normalized_term FROM concept_senses GROUP BY normalized_term HAVING COUNT(*) > 1)"
             ).fetchone()[0]
@@ -1661,14 +1826,22 @@ class ConsolidationStore:
                 "SELECT COUNT(*) FROM concept_assignments WHERE reversible_active = 1 AND relation_type = 'CANDIDATE_SAME_AS'"
             ).fetchone()[0]
 
-            prim_total = conn.execute("SELECT COUNT(*) FROM scientific_primitives").fetchone()[0]
-            mech_total = conn.execute("SELECT COUNT(*) FROM formal_mechanisms").fetchone()[0]
-            expr_total = conn.execute("SELECT COUNT(*) FROM math_expressions").fetchone()[0]
+            prim_total = conn.execute(
+                "SELECT COUNT(*) FROM scientific_primitives"
+            ).fetchone()[0]
+            mech_total = conn.execute(
+                "SELECT COUNT(*) FROM formal_mechanisms"
+            ).fetchone()[0]
+            expr_total = conn.execute(
+                "SELECT COUNT(*) FROM math_expressions"
+            ).fetchone()[0]
             expr_parsed = conn.execute(
                 "SELECT COUNT(*) FROM math_expressions WHERE parse_status = 'parsed'"
             ).fetchone()[0]
 
-            rel_total = conn.execute("SELECT COUNT(*) FROM scientific_relationships").fetchone()[0]
+            rel_total = conn.execute(
+                "SELECT COUNT(*) FROM scientific_relationships"
+            ).fetchone()[0]
             eq_types = (
                 "MATHEMATICALLY_EQUIVALENT_TO",
                 "FUNCTIONALLY_EQUIVALENT_TO",
@@ -1685,7 +1858,9 @@ class ConsolidationStore:
                 f"SELECT COUNT(*) FROM scientific_relationships WHERE rel_type IN ({placeholders}) AND creation_method NOT IN ('symbolically_verified', 'computationally_tested', 'human_reviewed')",
                 eq_types,
             ).fetchone()[0]
-            epist_total = conn.execute("SELECT COUNT(*) FROM epistemic_classifications").fetchone()[0]
+            epist_total = conn.execute(
+                "SELECT COUNT(*) FROM epistemic_classifications"
+            ).fetchone()[0]
             epist_warnings = conn.execute(
                 "SELECT COUNT(*) FROM epistemic_classifications WHERE warning <> ''"
             ).fetchone()[0]
@@ -1719,7 +1894,9 @@ class ConsolidationStore:
                     "audited_total": prov_total,
                     "source_verified_or_available": prov_verified,
                     "unresolved_provenance": prov_unresolved,
-                    "coverage_pct": round((prov_verified / prov_total) * 100.0, 2) if prov_total else 0.0,
+                    "coverage_pct": round((prov_verified / prov_total) * 100.0, 2)
+                    if prov_total
+                    else 0.0,
                     "by_status": prov_counts,
                 },
                 "concepts": {
@@ -1753,7 +1930,11 @@ class ConsolidationStore:
     def inspect_unresolved(self, limit: int = 25) -> dict[str, Any]:
         """Return candidate duplicate concepts, ambiguous senses, and candidate equivalences for inspection."""
         if not self.available():
-            return {"candidate_duplicates": [], "ambiguous_terms": [], "candidate_equivalences": []}
+            return {
+                "candidate_duplicates": [],
+                "ambiguous_terms": [],
+                "candidate_equivalences": [],
+            }
         conn = self._connect()
         try:
             cands = conn.execute(

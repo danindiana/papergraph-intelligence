@@ -99,19 +99,31 @@ def classify_document_type(
     pdf_path: str = "",
 ) -> str:
     """Classify source document kind conservatively from metadata and text cues."""
-    blob = " ".join([paper_name or "", title or "", pdf_path or "", (summary_md or "")[:800]])
+    blob = " ".join(
+        [paper_name or "", title or "", pdf_path or "", (summary_md or "")[:800]]
+    )
     blob = blob.replace("_", " ").replace("-", " ")
     if _NEWS_DIGEST_RE.search(blob):
         return "news_or_digest"
     if _SUPPLEMENTARY_RE.search(blob):
         return "supplementary_or_slides"
-    if re.search(r"\b(rfc\d+|ietf|draft-ietf|standard|specification)\b", blob, re.IGNORECASE):
+    if re.search(
+        r"\b(rfc\d+|ietf|draft-ietf|standard|specification)\b", blob, re.IGNORECASE
+    ):
         return "technical_specification"
     if re.search(r"\b(thesis|dissertation|ph\.?d\.?)\b", blob, re.IGNORECASE):
         return "thesis"
-    if re.search(r"\b(survey|review\s+of|a\s+comprehensive\s+review|systematic\s+review)\b", blob, re.IGNORECASE):
+    if re.search(
+        r"\b(survey|review\s+of|a\s+comprehensive\s+review|systematic\s+review)\b",
+        blob,
+        re.IGNORECASE,
+    ):
         return "survey_or_review"
-    if re.search(r"\b(\d{4}\.\d{4,5}|arxiv|abstract|methodology|experiments|theorem)\b", blob, re.IGNORECASE):
+    if re.search(
+        r"\b(\d{4}\.\d{4,5}|arxiv|abstract|methodology|experiments|theorem)\b",
+        blob,
+        re.IGNORECASE,
+    ):
         return "research_paper"
     return "unknown_document"
 
@@ -286,7 +298,11 @@ def evaluate_extraction_completeness(
         "bibliographic_identity": (
             "present_and_extracted"
             if (has_title and has_ids)
-            else ("extraction_incomplete" if (has_title or has_ids) else "unable_to_determine")
+            else (
+                "extraction_incomplete"
+                if (has_title or has_ids)
+                else "unable_to_determine"
+            )
         ),
         "research_problem_and_motivation": (
             "present_and_extracted"
@@ -300,7 +316,15 @@ def evaluate_extraction_completeness(
         ),
         "mathematical_formulations": (
             "present_and_extracted"
-            if (has_logic and (theorems_count > 0 or "$" in logic_md or "\\frac" in logic_md or "∀" in logic_md))
+            if (
+                has_logic
+                and (
+                    theorems_count > 0
+                    or "$" in logic_md
+                    or "\\frac" in logic_md
+                    or "∀" in logic_md
+                )
+            )
             else ("unable_to_determine" if not has_logic else "not_present_in_source")
         ),
         "algorithms": (
@@ -310,20 +334,33 @@ def evaluate_extraction_completeness(
         ),
         "experimental_results": (
             "present_and_extracted"
-            if (has_summary and _check_kw(summary_md, "experiment", "benchmark", "dataset", "result"))
+            if (
+                has_summary
+                and _check_kw(
+                    summary_md, "experiment", "benchmark", "dataset", "result"
+                )
+            )
             else ("unable_to_determine" if not has_summary else "not_present_in_source")
         ),
         "assumptions_and_limitations": (
             "present_and_extracted"
             if (
                 (has_summary and _check_kw(summary_md, "limitation", "failure"))
-                or (has_extras and _check_kw(extras_md, "assumption", "critique", "limitation"))
+                or (
+                    has_extras
+                    and _check_kw(extras_md, "assumption", "critique", "limitation")
+                )
             )
             else "extraction_incomplete"
         ),
         "open_questions": (
             "present_and_extracted"
-            if (has_extras and _check_kw(extras_md, "open question", "unresolved", "follow-up"))
-            else ("extraction_incomplete" if not has_extras else "not_present_in_source")
+            if (
+                has_extras
+                and _check_kw(extras_md, "open question", "unresolved", "follow-up")
+            )
+            else (
+                "extraction_incomplete" if not has_extras else "not_present_in_source"
+            )
         ),
     }

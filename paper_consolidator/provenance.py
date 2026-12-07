@@ -96,21 +96,35 @@ class ProvenanceReconciler:
                 if actual == ph:
                     verified_path = pdf_path_str
                     verified_prefix = actual
-                    status = "source_verified" if MIN_USABLE_SECTIONS.issubset(secs) else "partial_ingestion"
+                    status = (
+                        "source_verified"
+                        if MIN_USABLE_SECTIONS.issubset(secs)
+                        else "partial_ingestion"
+                    )
                     notes = "PDF present on disk and SHA-256 content hash matches paper_hash."
                 elif actual is not None:
                     status = "source_mismatch"
                     verified_prefix = actual
-                    notes = f"Registered PDF hash {actual} does not match paper_hash {ph}."
+                    notes = (
+                        f"Registered PDF hash {actual} does not match paper_hash {ph}."
+                    )
                 else:
                     status = "source_missing"
                     notes = "Registered PDF unreadable."
             else:
                 verified_path = pdf_path_str
-                status = "source_available" if MIN_USABLE_SECTIONS.issubset(secs) else "partial_ingestion"
+                status = (
+                    "source_available"
+                    if MIN_USABLE_SECTIONS.issubset(secs)
+                    else "partial_ingestion"
+                )
                 notes = "Registered PDF exists on disk (hash verification deferred)."
         elif in_ocr_cache:
-            status = "source_available" if MIN_USABLE_SECTIONS.issubset(secs) else "partial_ingestion"
+            status = (
+                "source_available"
+                if MIN_USABLE_SECTIONS.issubset(secs)
+                else "partial_ingestion"
+            )
             notes = "Original PDF not at registered path, but verbatim OCR text exists in ocr_cache."
         elif ALL_SECTIONS.issubset(secs) or MIN_USABLE_SECTIONS.issubset(secs):
             status = "extraction_only"
@@ -176,8 +190,16 @@ class ProvenanceReconciler:
         ocr_hashes: set[str] = set()
         if conn is not None:
             try:
-                sql_hashes = {r[0] for r in conn.execute("SELECT paper_hash FROM papers").fetchall()}
-                ocr_hashes = {r[0] for r in conn.execute("SELECT DISTINCT paper_hash FROM ocr_cache").fetchall()}
+                sql_hashes = {
+                    r[0]
+                    for r in conn.execute("SELECT paper_hash FROM papers").fetchall()
+                }
+                ocr_hashes = {
+                    r[0]
+                    for r in conn.execute(
+                        "SELECT DISTINCT paper_hash FROM ocr_cache"
+                    ).fetchall()
+                }
                 stats["sqlite_total_papers"] = len(sql_hashes)
             finally:
                 conn.close()
@@ -209,11 +231,15 @@ class ProvenanceReconciler:
                     else:
                         neo_by_hash[h]["node_count"] += 1
                 stats["neo4j_distinct_hashes"] = len(neo_by_hash)
-                stats["neo4j_duplicate_hash_nodes"] = max(0, len(rows) - len(neo_by_hash))
+                stats["neo4j_duplicate_hash_nodes"] = max(
+                    0, len(rows) - len(neo_by_hash)
+                )
             finally:
                 driver.close()
         except Exception as exc:
-            logger.warning("Neo4j unavailable during provenance reconciliation: %s", exc)
+            logger.warning(
+                "Neo4j unavailable during provenance reconciliation: %s", exc
+            )
             stats["neo4j_error"] = str(exc)
 
         neo_only_hashes = [h for h in neo_by_hash if h not in sql_hashes]
@@ -236,7 +262,9 @@ class ProvenanceReconciler:
                     for fn in filenames:
                         scanned_files += 1
                         if fn in wanted_names:
-                            candidate_index.setdefault(fn, []).append(Path(dirpath) / fn)
+                            candidate_index.setdefault(fn, []).append(
+                                Path(dirpath) / fn
+                            )
                         if scanned_files >= 50000:
                             break
                     if scanned_files >= 50000:
@@ -270,7 +298,9 @@ class ProvenanceReconciler:
                 else:
                     status = "source_mismatch"
                     verified_prefix = actual or ""
-                    notes = f"Registered PDF hash {actual} mismatches Neo4j paper_hash {h}."
+                    notes = (
+                        f"Registered PDF hash {actual} mismatches Neo4j paper_hash {h}."
+                    )
             elif repair_neo4j_only:
                 # Try strict hash verification against basename candidates in search roots
                 base = Path(pname).name if pname else ""

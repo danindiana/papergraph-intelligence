@@ -7,12 +7,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 DEFAULT_PAPERS_DB = Path("/mnt/nvme_staging/paper_processor_data/papers.db")
-DEFAULT_CONSOLIDATION_DB = Path("/mnt/nvme_staging/paper_processor_data/consolidation.db")
+DEFAULT_CONSOLIDATION_DB = Path(
+    "/mnt/nvme_staging/paper_processor_data/consolidation.db"
+)
 DEFAULT_NEO4J_URI = "bolt://localhost:7687"
 DEFAULT_NEO4J_USER = "neo4j"
 DEFAULT_NEO4J_PASSWORD = "password123"
-DEFAULT_PID_PATH = Path.home() / ".config" / "paper_processor" / "paper_consolidator.pid"
-DEFAULT_LOG_PATH = Path.home() / ".config" / "paper_processor" / "paper_consolidator.log"
+DEFAULT_PID_PATH = (
+    Path.home() / ".config" / "paper_processor" / "paper_consolidator.pid"
+)
+DEFAULT_LOG_PATH = (
+    Path.home() / ".config" / "paper_processor" / "paper_consolidator.log"
+)
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 
 
@@ -137,18 +143,26 @@ class ConsolidatorConfig:
                 if rate_per_min is not None
                 else _float_env("CONSOLIDATOR_RATE_PER_MIN", 60.0),
             ),
-            settle_grace_seconds=max(5.0, _float_env("CONSOLIDATOR_SETTLE_GRACE_S", 30.0)),
+            settle_grace_seconds=max(
+                5.0, _float_env("CONSOLIDATOR_SETTLE_GRACE_S", 30.0)
+            ),
             max_retries=max(1, _int_env("CONSOLIDATOR_MAX_RETRIES", 3)),
             llm_enabled=(
                 llm_enabled
                 if llm_enabled is not None
                 else _bool_env("CONSOLIDATOR_LLM_ENABLED", False)
             ),
-            ollama_url=os.environ.get("CONSOLIDATOR_OLLAMA_URL", DEFAULT_OLLAMA_URL).rstrip("/"),
+            ollama_url=os.environ.get(
+                "CONSOLIDATOR_OLLAMA_URL", DEFAULT_OLLAMA_URL
+            ).rstrip("/"),
             ollama_model=os.environ.get("CONSOLIDATOR_OLLAMA_MODEL", "qwen2.5:7b"),
             llm_max_concurrency=max(1, _int_env("CONSOLIDATOR_LLM_CONCURRENCY", 1)),
             llm_timeout_s=max(5.0, _float_env("CONSOLIDATOR_LLM_TIMEOUT", 30.0)),
-            llm_max_calls_per_hour=max(0, _int_env("CONSOLIDATOR_LLM_MAX_PER_HOUR", 60)),
+            llm_max_calls_per_hour=max(
+                0, _int_env("CONSOLIDATOR_LLM_MAX_PER_HOUR", 60)
+            ),
             pdf_search_roots=roots,
-            provenance_scan_limit=max(10, _int_env("CONSOLIDATOR_PROVENANCE_SCAN_LIMIT", 500)),
+            provenance_scan_limit=max(
+                10, _int_env("CONSOLIDATOR_PROVENANCE_SCAN_LIMIT", 500)
+            ),
         )

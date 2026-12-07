@@ -18,7 +18,6 @@ import logging
 import signal
 import sqlite3
 import time
-from pathlib import Path
 from typing import Any
 
 from neo4j import GraphDatabase, READ_ACCESS
@@ -33,11 +32,13 @@ from neo4j_viz.neo4j_importer import (
 from paper_consolidator import ALGO_VERSION, SCHEMA_VERSION
 from paper_consolidator.config import ConsolidatorConfig
 from paper_consolidator.epistemic import (
-    classify_document_type,
     classify_entity_epistemics,
     evaluate_extraction_completeness,
 )
-from paper_consolidator.math_norm import extract_latex_expressions, normalize_math_expression
+from paper_consolidator.math_norm import (
+    extract_latex_expressions,
+    normalize_math_expression,
+)
 from paper_consolidator.mechanisms import MechanismEngine
 from paper_consolidator.neo4j_sync import DerivedGraphProjector
 from paper_consolidator.provenance import ProvenanceReconciler
@@ -65,7 +66,9 @@ def compute_source_revision_hash(row: dict[str, Any]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
-def parse_extracted_entities(logic_md: str | None) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+def parse_extracted_entities(
+    logic_md: str | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """Parse concepts, theorems, and algorithms from symbolic_logic_md (JSON or markdown fallback)."""
     if not logic_md:
         return [], [], []
@@ -74,7 +77,9 @@ def parse_extracted_entities(logic_md: str | None) -> tuple[list[dict[str, Any]]
         defs = [
             {
                 "name": str(d.get("name") or "").strip(),
-                "definition": str(d.get("description") or d.get("definition") or "").strip(),
+                "definition": str(
+                    d.get("description") or d.get("definition") or ""
+                ).strip(),
             }
             for d in (jblock.get("concepts") or [])
             if isinstance(d, dict) and d.get("name")
@@ -185,7 +190,9 @@ class PaperConsolidator:
             logger.warning("Representative Neo4j concept grounding skipped: %s", exc)
 
         # Also reconcile a bounded sample of provenance records (including neo4j_only!)
-        prov_res = self.provenance.reconcile_batch(limit=250, repair_neo4j_only=True, verify_hashes=True)
+        prov_res = self.provenance.reconcile_batch(
+            limit=250, repair_neo4j_only=True, verify_hashes=True
+        )
         # Project derived layers additively into Neo4j
         proj_res = self.projector.project_all()
         self.store.update_control(last_checkpoint_at=now_iso(), current_task="idle")
@@ -199,7 +206,9 @@ class PaperConsolidator:
     def _connect_papers_ro(self) -> sqlite3.Connection | None:
         if not self.config.papers_db_path.exists():
             return None
-        conn = sqlite3.connect(f"file:{self.config.papers_db_path}?mode=ro", uri=True, timeout=5.0)
+        conn = sqlite3.connect(
+            f"file:{self.config.papers_db_path}?mode=ro", uri=True, timeout=5.0
+        )
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA query_only=ON")
         conn.execute("PRAGMA busy_timeout=5000")
@@ -225,7 +234,9 @@ class PaperConsolidator:
         try:
             active_locks = {
                 r["pdf_path"]
-                for r in conn.execute("SELECT pdf_path FROM processing_locks").fetchall()
+                for r in conn.execute(
+                    "SELECT pdf_path FROM processing_locks"
+                ).fetchall()
                 if r["pdf_path"]
             }
             # Prioritize newest completed papers first so newly ingested papers enter consolidation rapidly,
@@ -262,7 +273,9 @@ class PaperConsolidator:
         finally:
             conn.close()
 
-    def consolidate_paper(self, row: dict[str, Any], *, in_ocr_cache: bool = False) -> dict[str, Any]:
+    def consolidate_paper(
+        self, row: dict[str, Any], *, in_ocr_cache: bool = False
+    ) -> dict[str, Any]:
         """Consolidate a single paper's extractions idempotently into G_2, G_3, G_4."""
         ph = row["paper_hash"]
         pname = row.get("paper_name") or ""
@@ -379,14 +392,24 @@ class PaperConsolidator:
             "provenance_status": prov["verification_status"],
         }
 
-    def run_batch(self, *, batch_size: int | None = None, sync_neo4j: bool = True) -> dict[str, Any]:
+    def run_batch(
+        self, *, batch_size: int | None = None, sync_neo4j: bool = True
+    ) -> dict[str, Any]:
         """Run one incremental consolidation batch respecting rate limits and checkpoints."""
         ctrl = self.store.get_control()
-        bsize = int(batch_size or ctrl.get("backfill_batch_size") or self.config.backfill_batch_size)
-        rate = float(ctrl.get("rate_limit_per_min") or self.config.rate_limit_papers_per_min)
+        bsize = int(
+            batch_size
+            or ctrl.get("backfill_batch_size")
+            or self.config.backfill_batch_size
+        )
+        rate = float(
+            ctrl.get("rate_limit_per_min") or self.config.rate_limit_papers_per_min
+        )
         min_interval = 60.0 / max(1.0, rate)
 
-        self.store.update_control(current_task="discovering_pending_papers", last_heartbeat_at=now_iso())
+        self.store.update_control(
+            current_task="discovering_pending_papers", last_heartbeat_at=now_iso()
+        )
         batch = self.discover_pending_papers(batch_size=bsize)
         if not batch:
             self.store.update_control(current_task="idle", last_heartbeat_at=now_iso())
@@ -417,7 +440,9 @@ class PaperConsolidator:
                 break
             # Check live pause state between papers
             if self.store.get_control().get("paused"):
-                self.store.update_control(current_task="paused", last_heartbeat_at=now_iso())
+                self.store.update_control(
+                    current_task="paused", last_heartbeat_at=now_iso()
+                )
                 break
             t_item = time.perf_counter()
             ph = row["paper_hash"]
@@ -441,12 +466,20 @@ class PaperConsolidator:
                 )
             # Enforce configurable rate limit smoothly
             elapsed_item = time.perf_counter() - t_item
-            if elapsed_item < min_interval and processed < len(batch) and not self._stop_requested:
+            if (
+                elapsed_item < min_interval
+                and processed < len(batch)
+                and not self._stop_requested
+            ):
                 time.sleep(min(2.0, min_interval - elapsed_item))
 
         elapsed_total = max(0.01, time.perf_counter() - t_start)
         ppm = round((processed / elapsed_total) * 60.0, 2)
-        proj = self.projector.project_all() if (sync_neo4j and processed > 0) else {"synced": False}
+        proj = (
+            self.projector.project_all()
+            if (sync_neo4j and processed > 0)
+            else {"synced": False}
+        )
         self.store.update_control(
             last_checkpoint_at=now_iso(),
             last_heartbeat_at=now_iso(),
@@ -457,7 +490,12 @@ class PaperConsolidator:
             self.store.log_activity(
                 "batch_consolidated",
                 f"Consolidated {processed} paper(s) ({failed} failed) at {ppm} papers/min.",
-                {"processed": processed, "failed": failed, "papers_per_min": ppm, "neo4j_synced": proj.get("synced", False)},
+                {
+                    "processed": processed,
+                    "failed": failed,
+                    "papers_per_min": ppm,
+                    "neo4j_synced": proj.get("synced", False),
+                },
             )
         return {
             "processed": processed,
@@ -468,8 +506,12 @@ class PaperConsolidator:
 
     def serve_forever(self) -> None:
         """Continuous consolidation loop with graceful SIGINT/SIGTERM handling."""
+
         def _handle_sig(signum, _frame):
-            logger.info("Received signal %s; shutting down paper_consolidator gracefully...", signum)
+            logger.info(
+                "Received signal %s; shutting down paper_consolidator gracefully...",
+                signum,
+            )
             self._stop_requested = True
 
         signal.signal(signal.SIGINT, _handle_sig)
@@ -499,13 +541,22 @@ class PaperConsolidator:
                         last_heartbeat_at=now_iso(),
                     )
                 else:
-                    self.store.update_control(service_state="running", last_heartbeat_at=now_iso())
+                    self.store.update_control(
+                        service_state="running", last_heartbeat_at=now_iso()
+                    )
                     self.run_batch(sync_neo4j=self.config.sync_to_neo4j)
                     # Periodically reconcile provenance every 20 cycles
                     if cycles % 20 == 0:
-                        self.store.update_control(current_task="reconciling_provenance", last_heartbeat_at=now_iso())
-                        self.provenance.reconcile_batch(limit=150, repair_neo4j_only=True, verify_hashes=False)
-                        self.store.update_control(current_task="idle", last_heartbeat_at=now_iso())
+                        self.store.update_control(
+                            current_task="reconciling_provenance",
+                            last_heartbeat_at=now_iso(),
+                        )
+                        self.provenance.reconcile_batch(
+                            limit=150, repair_neo4j_only=True, verify_hashes=False
+                        )
+                        self.store.update_control(
+                            current_task="idle", last_heartbeat_at=now_iso()
+                        )
                     cycles += 1
 
                 # Interruptible sleep
@@ -519,4 +570,6 @@ class PaperConsolidator:
                 current_task="stopped",
                 last_heartbeat_at=now_iso(),
             )
-            self.store.log_activity("service_stop", "paper_consolidator service stopped gracefully.")
+            self.store.log_activity(
+                "service_stop", "paper_consolidator service stopped gracefully."
+            )

@@ -54,9 +54,13 @@ class DerivedGraphProjector:
                 try:
                     session.run(Query(ddl, timeout=10.0)).consume()
                 except Exception as exc:
-                    logger.warning("Derived Neo4j index DDL skipped (%s): %s", ddl[:48], exc)
+                    logger.warning(
+                        "Derived Neo4j index DDL skipped (%s): %s", ddl[:48], exc
+                    )
 
-    def project_all(self, *, max_concepts: int = 500, max_assignments: int = 1000) -> dict[str, Any]:
+    def project_all(
+        self, *, max_concepts: int = 500, max_assignments: int = 1000
+    ) -> dict[str, Any]:
         """Idempotently project derived canonical concepts, senses, primitives, mechanisms,
         and typed relationships into Neo4j."""
         if not self.config.sync_to_neo4j:
@@ -64,7 +68,9 @@ class DerivedGraphProjector:
         try:
             driver = self._connect()
         except Exception as exc:
-            logger.warning("Derived Neo4j projection skipped (Neo4j unreachable): %s", exc)
+            logger.warning(
+                "Derived Neo4j projection skipped (Neo4j unreachable): %s", exc
+            )
             return {"synced": False, "error": str(exc)}
 
         counts = {
@@ -87,7 +93,12 @@ class DerivedGraphProjector:
                         (max_concepts,),
                     ).fetchall()
                 ]
-                senses = [dict(r) for r in conn.execute("SELECT * FROM concept_senses LIMIT 500").fetchall()]
+                senses = [
+                    dict(r)
+                    for r in conn.execute(
+                        "SELECT * FROM concept_senses LIMIT 500"
+                    ).fetchall()
+                ]
                 assigns = [
                     dict(r)
                     for r in conn.execute(
@@ -97,7 +108,9 @@ class DerivedGraphProjector:
                 ]
                 mechs = [
                     self.store._hydrate_mechanism(r)
-                    for r in conn.execute("SELECT * FROM formal_mechanisms LIMIT 200").fetchall()
+                    for r in conn.execute(
+                        "SELECT * FROM formal_mechanisms LIMIT 200"
+                    ).fetchall()
                 ]
                 rels = self.store.get_relationships(limit=500)
             finally:
@@ -186,7 +199,12 @@ class DerivedGraphProjector:
                     counts["senses"] = len(senses)
 
                 # 4. Paper-local Concept -> CanonicalConcept assignments (non-destructive)
-                for rel_type in ("INSTANCE_OF", "ALIAS_OF", "CANDIDATE_SAME_AS", "HAS_SENSE"):
+                for rel_type in (
+                    "INSTANCE_OF",
+                    "ALIAS_OF",
+                    "CANDIDATE_SAME_AS",
+                    "HAS_SENSE",
+                ):
                     subset = [a for a in assigns if a["relation_type"] == rel_type]
                     if not subset:
                         continue

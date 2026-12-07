@@ -18,7 +18,10 @@ import re
 from typing import Any
 
 from paper_consolidator.config import ConsolidatorConfig
-from paper_consolidator.math_norm import normalize_math_expression, verify_symbolic_mapping
+from paper_consolidator.math_norm import (
+    normalize_math_expression,
+    verify_symbolic_mapping,
+)
 from paper_consolidator.store import ConsolidationStore, stable_id
 
 # Section 11: Extensible seed library of 25 mathematical & computational primitives
@@ -50,7 +53,11 @@ SEED_SCIENTIFIC_PRIMITIVES: list[dict[str, Any]] = [
         "description": "Exponentiate scaled scores/energies and normalize by the partition function onto the probability simplex.",
         "input_signature": "real_vector_scores_or_energies, positive_scale_or_temperature",
         "output_signature": "probability_distribution_on_simplex",
-        "invariants": ["nonnegative_probabilities", "sum_equals_one", "shift_invariance"],
+        "invariants": [
+            "nonnegative_probabilities",
+            "sum_equals_one",
+            "shift_invariance",
+        ],
         "formal_template": "p_i = exp(s_i / tau) / sum_j exp(s_j / tau)",
     },
     {
@@ -60,7 +67,10 @@ SEED_SCIENTIFIC_PRIMITIVES: list[dict[str, Any]] = [
         "description": "Affine or linear map y = W x (+ b) preserving superposition over vector spaces.",
         "input_signature": "vector_x_in_R^d, operator_W_in_R^(m x d)",
         "output_signature": "vector_y_in_R^m",
-        "invariants": ["linearity_superposition", "non_commutativity_of_matrix_products"],
+        "invariants": [
+            "linearity_superposition",
+            "non_commutativity_of_matrix_products",
+        ],
         "formal_template": "y = W * x + b",
     },
     {
@@ -170,7 +180,10 @@ SEED_SCIENTIFIC_PRIMITIVES: list[dict[str, Any]] = [
         "description": "Transmission, compression, or divergence minimization of information across channels or representations.",
         "input_signature": "source_distribution_or_signal, channel_or_encoder",
         "output_signature": "encoded_or_transferred_signal",
-        "invariants": ["data_processing_inequality", "nonnegative_kl_and_mutual_information"],
+        "invariants": [
+            "data_processing_inequality",
+            "nonnegative_kl_and_mutual_information",
+        ],
         "formal_template": "I(X; Y) = D_KL(p(X,Y) || p(X)p(Y))",
     },
     {
@@ -316,7 +329,9 @@ def compute_fundamentality_score(
 class MechanismEngine:
     """Manages formal scientific mechanisms, primitives, symbolic mappings, and compositions."""
 
-    def __init__(self, store: ConsolidationStore, config: ConsolidatorConfig | None = None) -> None:
+    def __init__(
+        self, store: ConsolidationStore, config: ConsolidatorConfig | None = None
+    ) -> None:
         self.store = store
         self.config = config or ConsolidatorConfig()
 
@@ -348,7 +363,13 @@ class MechanismEngine:
                 "canonical_concept_id": stable_id("cc", "softmax distribution"),
                 "input_types": ["real_vector z in R^n", "positive_scalar T > 0"],
                 "output_types": ["probability_distribution p in Delta^(n-1)"],
-                "parameters": [{"name": "T", "domain": "R_>0", "role": "temperature / inverse sharpness"}],
+                "parameters": [
+                    {
+                        "name": "T",
+                        "domain": "R_>0",
+                        "role": "temperature / inverse sharpness",
+                    }
+                ],
                 "equations": [
                     r"p_i = \frac{\exp(z_i / T)}{\sum_j \exp(z_j / T)}",
                 ],
@@ -375,8 +396,16 @@ class MechanismEngine:
                 "composition_graph": {
                     "kind": "sequential_dag",
                     "nodes": [
-                        {"id": "n1", "primitive": "prim_arithmetic_algebraic", "op": "z_scaled = (z - max(z)) / T"},
-                        {"id": "n2", "primitive": "prim_exponential_family_norm", "op": "p = exp(z_scaled) / sum(exp(z_scaled))"},
+                        {
+                            "id": "n1",
+                            "primitive": "prim_arithmetic_algebraic",
+                            "op": "z_scaled = (z - max(z)) / T",
+                        },
+                        {
+                            "id": "n2",
+                            "primitive": "prim_exponential_family_norm",
+                            "op": "p = exp(z_scaled) / sum(exp(z_scaled))",
+                        },
                     ],
                     "edges": [{"from": "n1", "to": "n2", "data": "scaled_logits"}],
                 },
@@ -393,7 +422,11 @@ class MechanismEngine:
                     "Quadratic O(N^2) attention cost when applied across sequence-length pairwise scores",
                 ],
                 "verification_status": "symbolically_verified",
-                "primitives": ["prim_exponential_family_norm", "prim_arithmetic_algebraic", "prim_symmetry_invariance"],
+                "primitives": [
+                    "prim_exponential_family_norm",
+                    "prim_arithmetic_algebraic",
+                    "prim_symmetry_invariance",
+                ],
             },
             {
                 "mechanism_id": "mech_boltzmann_distribution",
@@ -409,10 +442,20 @@ class MechanismEngine:
                     "negative energy divided by thermal energy k_B * T_phys, normalized by partition function Z."
                 ),
                 "canonical_concept_id": stable_id("cc", "boltzmann distribution"),
-                "input_types": ["energy_spectrum E in R^n", "positive_temperature T_phys > 0", "boltzmann_constant k_B > 0"],
-                "output_types": ["equilibrium_probability_distribution P in Delta^(n-1)"],
+                "input_types": [
+                    "energy_spectrum E in R^n",
+                    "positive_temperature T_phys > 0",
+                    "boltzmann_constant k_B > 0",
+                ],
+                "output_types": [
+                    "equilibrium_probability_distribution P in Delta^(n-1)"
+                ],
                 "parameters": [
-                    {"name": "T_phys", "domain": "R_>0", "role": "absolute thermodynamic temperature"},
+                    {
+                        "name": "T_phys",
+                        "domain": "R_>0",
+                        "role": "absolute thermodynamic temperature",
+                    },
                     {"name": "k_B", "domain": "R_>0", "role": "Boltzmann constant"},
                 ],
                 "equations": [
@@ -441,10 +484,24 @@ class MechanismEngine:
                 "composition_graph": {
                     "kind": "sequential_dag",
                     "nodes": [
-                        {"id": "n1", "primitive": "prim_arithmetic_algebraic", "op": "beta_E = -E / (k_B * T_phys)"},
-                        {"id": "n2", "primitive": "prim_exponential_family_norm", "op": "P = exp(beta_E) / sum(exp(beta_E))"},
+                        {
+                            "id": "n1",
+                            "primitive": "prim_arithmetic_algebraic",
+                            "op": "beta_E = -E / (k_B * T_phys)",
+                        },
+                        {
+                            "id": "n2",
+                            "primitive": "prim_exponential_family_norm",
+                            "op": "P = exp(beta_E) / sum(exp(beta_E))",
+                        },
                     ],
-                    "edges": [{"from": "n1", "to": "n2", "data": "dimensionless_negative_energies"}],
+                    "edges": [
+                        {
+                            "from": "n1",
+                            "to": "n2",
+                            "data": "dimensionless_negative_energies",
+                        }
+                    ],
                 },
                 "complexity": "O(|S|) exact; intractable for exponential state spaces (requires MCMC/VI approximation)",
                 "applicable_domains": [
@@ -458,7 +515,11 @@ class MechanismEngine:
                     "Requires thermal equilibrium; invalid for non-equilibrium driven dynamics without modification",
                 ],
                 "verification_status": "symbolically_verified",
-                "primitives": ["prim_exponential_family_norm", "prim_conservation", "prim_symmetry_invariance"],
+                "primitives": [
+                    "prim_exponential_family_norm",
+                    "prim_conservation",
+                    "prim_symmetry_invariance",
+                ],
             },
             {
                 "mechanism_id": "mech_drift_diffusion_decision",
@@ -468,13 +529,35 @@ class MechanismEngine:
                     "Sequential-sampling stochastic evidence-accumulation mechanism modeling two-choice "
                     "perceptual/cognitive decisions and reaction time distributions via bounded Brownian motion with drift."
                 ),
-                "canonical_concept_id": stable_id("cc", "drift diffusion decision model"),
-                "input_types": ["drift_rate v in R", "diffusion_noise s > 0", "boundary_separation a > 0", "starting_point z in (0,a)"],
-                "output_types": ["choice_outcome in {upper, lower}", "first_passage_reaction_time t_RT > 0"],
+                "canonical_concept_id": stable_id(
+                    "cc", "drift diffusion decision model"
+                ),
+                "input_types": [
+                    "drift_rate v in R",
+                    "diffusion_noise s > 0",
+                    "boundary_separation a > 0",
+                    "starting_point z in (0,a)",
+                ],
+                "output_types": [
+                    "choice_outcome in {upper, lower}",
+                    "first_passage_reaction_time t_RT > 0",
+                ],
                 "parameters": [
-                    {"name": "v", "domain": "R", "role": "mean evidence accumulation rate"},
-                    {"name": "a", "domain": "R_>0", "role": "decision threshold separation"},
-                    {"name": "s", "domain": "R_>0", "role": "within-trial Gaussian noise std"},
+                    {
+                        "name": "v",
+                        "domain": "R",
+                        "role": "mean evidence accumulation rate",
+                    },
+                    {
+                        "name": "a",
+                        "domain": "R_>0",
+                        "role": "decision threshold separation",
+                    },
+                    {
+                        "name": "s",
+                        "domain": "R_>0",
+                        "role": "within-trial Gaussian noise std",
+                    },
                 ],
                 "equations": [
                     r"dx = v \, dt + s \, dW_t",
@@ -497,9 +580,21 @@ class MechanismEngine:
                 "composition_graph": {
                     "kind": "recurrent_stopping_loop",
                     "nodes": [
-                        {"id": "n1", "primitive": "prim_stochastic_sampling", "op": "dW ~ N(0, dt)"},
-                        {"id": "n2", "primitive": "prim_state_transition", "op": "x_{t+dt} = x_t + v*dt + s*dW"},
-                        {"id": "n3", "primitive": "prim_constraint_satisfaction", "op": "stop if x <= 0 or x >= a"},
+                        {
+                            "id": "n1",
+                            "primitive": "prim_stochastic_sampling",
+                            "op": "dW ~ N(0, dt)",
+                        },
+                        {
+                            "id": "n2",
+                            "primitive": "prim_state_transition",
+                            "op": "x_{t+dt} = x_t + v*dt + s*dW",
+                        },
+                        {
+                            "id": "n3",
+                            "primitive": "prim_constraint_satisfaction",
+                            "op": "stop if x <= 0 or x >= a",
+                        },
                     ],
                     "edges": [
                         {"from": "n1", "to": "n2", "data": "noise_increment"},
@@ -508,28 +603,53 @@ class MechanismEngine:
                     ],
                 },
                 "complexity": "O(T / dt) simulation or truncated infinite-series first-passage density",
-                "applicable_domains": ["cognitive_neuroscience", "decision_theory", "mathematics_and_probability"],
+                "applicable_domains": [
+                    "cognitive_neuroscience",
+                    "decision_theory",
+                    "mathematics_and_probability",
+                ],
                 "known_limitations": [
                     "Not a generative data-synthesis model (distinct from score-based generative diffusion models!)",
                     "Standard form assumes constant drift within a trial and only two decision bounds",
                 ],
                 "verification_status": "verified_conditional",
-                "primitives": ["prim_state_transition", "prim_stochastic_sampling", "prim_recurrence"],
+                "primitives": [
+                    "prim_state_transition",
+                    "prim_stochastic_sampling",
+                    "prim_recurrence",
+                ],
             },
             {
                 "mechanism_id": "mech_generative_score_diffusion",
                 "name": "Score-Based Generative Reverse Diffusion (DDPM / Reverse SDE)",
-                "aliases": ["Generative Diffusion Model", "DDPM", "Denoising Diffusion", "Score-Based Generative Model"],
+                "aliases": [
+                    "Generative Diffusion Model",
+                    "DDPM",
+                    "Denoising Diffusion",
+                    "Score-Based Generative Model",
+                ],
                 "description": (
                     "Deep generative mechanism pairing a fixed forward Gaussian noising process with a "
                     "learned neural score/denoising reverse Markov chain or reverse-time SDE."
                 ),
                 "canonical_concept_id": stable_id("cc", "generative diffusion model"),
-                "input_types": ["isotropic_gaussian_noise x_T in R^d", "noise_schedule beta_1..T", "optional_conditioning c"],
+                "input_types": [
+                    "isotropic_gaussian_noise x_T in R^d",
+                    "noise_schedule beta_1..T",
+                    "optional_conditioning c",
+                ],
                 "output_types": ["generated_data_sample x_0 in R^d"],
                 "parameters": [
-                    {"name": "beta_t", "domain": "(0, 1)", "role": "forward variance schedule"},
-                    {"name": "eps_theta", "domain": "neural_network", "role": "learned noise/score predictor"},
+                    {
+                        "name": "beta_t",
+                        "domain": "(0, 1)",
+                        "role": "forward variance schedule",
+                    },
+                    {
+                        "name": "eps_theta",
+                        "domain": "neural_network",
+                        "role": "learned noise/score predictor",
+                    },
                 ],
                 "equations": [
                     r"q(x_t | x_{t-1}) = N(x_t; \sqrt{1-\beta_t} x_{t-1}, \beta_t I)",
@@ -551,9 +671,21 @@ class MechanismEngine:
                 "composition_graph": {
                     "kind": "recurrent_reverse_chain",
                     "nodes": [
-                        {"id": "n1", "primitive": "prim_stochastic_sampling", "op": "x_T ~ N(0, I)"},
-                        {"id": "n2", "primitive": "prim_approximation", "op": "eps_hat = eps_theta(x_t, t, c)"},
-                        {"id": "n3", "primitive": "prim_state_transition", "op": "x_{t-1} = reverse_step(x_t, eps_hat, beta_t)"},
+                        {
+                            "id": "n1",
+                            "primitive": "prim_stochastic_sampling",
+                            "op": "x_T ~ N(0, I)",
+                        },
+                        {
+                            "id": "n2",
+                            "primitive": "prim_approximation",
+                            "op": "eps_hat = eps_theta(x_t, t, c)",
+                        },
+                        {
+                            "id": "n3",
+                            "primitive": "prim_state_transition",
+                            "op": "x_{t-1} = reverse_step(x_t, eps_hat, beta_t)",
+                        },
                     ],
                     "edges": [
                         {"from": "n1", "to": "n2", "data": "noisy_latent"},
@@ -562,18 +694,32 @@ class MechanismEngine:
                     ],
                 },
                 "complexity": "O(T * C_net) inference steps; accelerated via DDIM/DPM-Solver",
-                "applicable_domains": ["machine_learning", "computer_vision", "generative_modeling"],
+                "applicable_domains": [
+                    "machine_learning",
+                    "computer_vision",
+                    "generative_modeling",
+                ],
                 "known_limitations": [
                     "Slow iterative sampling without distillation or high-order ODE solvers",
                     "Distinct from cognitive Drift-Diffusion decision models despite sharing SDE ancestry",
                 ],
                 "verification_status": "verified_conditional",
-                "primitives": ["prim_stochastic_sampling", "prim_state_transition", "prim_approximation", "prim_recurrence"],
+                "primitives": [
+                    "prim_stochastic_sampling",
+                    "prim_state_transition",
+                    "prim_approximation",
+                    "prim_recurrence",
+                ],
             },
             {
                 "mechanism_id": "mech_bnn_quantization_ste",
                 "name": "Binarized Neural Network Quantization & Straight-Through Estimator",
-                "aliases": ["Binarized Neural Network", "BNN", "Binary Weight Quantization", "XNOR-Net"],
+                "aliases": [
+                    "Binarized Neural Network",
+                    "BNN",
+                    "Binary Weight Quantization",
+                    "XNOR-Net",
+                ],
                 "description": (
                     "Projects real-valued weights/activations to {-1, +1} via sign() for bitwise XNOR-popcount "
                     "inference while backpropagating gradients through a clipped Straight-Through Estimator (STE)."
@@ -581,7 +727,13 @@ class MechanismEngine:
                 "canonical_concept_id": stable_id("cc", "binarized neural network"),
                 "input_types": ["input_activations x", "latent_real_weights w_r"],
                 "output_types": ["binarized_layer_output y"],
-                "parameters": [{"name": "w_r", "domain": "[-1, 1]^d", "role": "clipped latent real-valued weights"}],
+                "parameters": [
+                    {
+                        "name": "w_r",
+                        "domain": "[-1, 1]^d",
+                        "role": "clipped latent real-valued weights",
+                    }
+                ],
                 "equations": [
                     r"w_b = \operatorname{sign}(w_r)",
                 ],
@@ -602,9 +754,21 @@ class MechanismEngine:
                 "composition_graph": {
                     "kind": "forward_backward_graph",
                     "nodes": [
-                        {"id": "n1", "primitive": "prim_projection", "op": "w_b = sign(w_r), a_b = sign(a)"},
-                        {"id": "n2", "primitive": "prim_linear_transformation", "op": "y = XNOR_POPCOUNT(w_b, a_b)"},
-                        {"id": "n3", "primitive": "prim_gradient_update", "op": "w_r <- clip(w_r - eta * g_STE, -1, 1)"},
+                        {
+                            "id": "n1",
+                            "primitive": "prim_projection",
+                            "op": "w_b = sign(w_r), a_b = sign(a)",
+                        },
+                        {
+                            "id": "n2",
+                            "primitive": "prim_linear_transformation",
+                            "op": "y = XNOR_POPCOUNT(w_b, a_b)",
+                        },
+                        {
+                            "id": "n3",
+                            "primitive": "prim_gradient_update",
+                            "op": "w_r <- clip(w_r - eta * g_STE, -1, 1)",
+                        },
                     ],
                     "edges": [
                         {"from": "n1", "to": "n2", "data": "binary_tensors"},
@@ -612,13 +776,22 @@ class MechanismEngine:
                     ],
                 },
                 "complexity": "O(n * d / 64) bitwise operations per matrix multiply on 64-bit hardware",
-                "applicable_domains": ["machine_learning", "edge_computing", "hardware_acceleration"],
+                "applicable_domains": [
+                    "machine_learning",
+                    "edge_computing",
+                    "hardware_acceleration",
+                ],
                 "known_limitations": [
                     "Information bottleneck and accuracy degradation on complex tasks without scaling factors or batch norm",
                     "STE introduces gradient mismatch bias relative to discrete objective",
                 ],
                 "verification_status": "verified_conditional",
-                "primitives": ["prim_projection", "prim_linear_transformation", "prim_gradient_update", "prim_approximation"],
+                "primitives": [
+                    "prim_projection",
+                    "prim_linear_transformation",
+                    "prim_gradient_update",
+                    "prim_approximation",
+                ],
             },
             {
                 "mechanism_id": "mech_scaled_dot_product_attention",
@@ -629,13 +802,26 @@ class MechanismEngine:
                     "normalization, and aggregates value vectors V."
                 ),
                 "canonical_concept_id": stable_id("cc", "scaled dot product attention"),
-                "input_types": ["queries Q in R^(n x d_k)", "keys K in R^(m x d_k)", "values V in R^(m x d_v)"],
+                "input_types": [
+                    "queries Q in R^(n x d_k)",
+                    "keys K in R^(m x d_k)",
+                    "values V in R^(m x d_v)",
+                ],
                 "output_types": ["context_vectors O in R^(n x d_v)"],
-                "parameters": [{"name": "d_k", "domain": "Z_>0", "role": "key dimension scaling factor"}],
+                "parameters": [
+                    {
+                        "name": "d_k",
+                        "domain": "Z_>0",
+                        "role": "key dimension scaling factor",
+                    }
+                ],
                 "equations": [
                     r"\operatorname{Attn}(Q, K, V) = \operatorname{softmax}(Q K^T / \sqrt{d_k}) V",
                 ],
-                "assumptions": ["d_k > 0", "Well-scaled query/key variance so dot products do not saturate softmax"],
+                "assumptions": [
+                    "d_k > 0",
+                    "Well-scaled query/key variance so dot products do not saturate softmax",
+                ],
                 "constraints": ["attention_weights_row_stochastic"],
                 "invariants": [
                     "Output rows lie in convex hull of value vectors V",
@@ -649,9 +835,21 @@ class MechanismEngine:
                 "composition_graph": {
                     "kind": "sequential_dag",
                     "nodes": [
-                        {"id": "n1", "primitive": "prim_linear_transformation", "op": "S = (Q K^T) / sqrt(d_k)"},
-                        {"id": "n2", "primitive": "prim_exponential_family_norm", "op": "A = softmax(S, axis=-1)"},
-                        {"id": "n3", "primitive": "prim_weighted_aggregation", "op": "O = A * V"},
+                        {
+                            "id": "n1",
+                            "primitive": "prim_linear_transformation",
+                            "op": "S = (Q K^T) / sqrt(d_k)",
+                        },
+                        {
+                            "id": "n2",
+                            "primitive": "prim_exponential_family_norm",
+                            "op": "A = softmax(S, axis=-1)",
+                        },
+                        {
+                            "id": "n3",
+                            "primitive": "prim_weighted_aggregation",
+                            "op": "O = A * V",
+                        },
                     ],
                     "edges": [
                         {"from": "n1", "to": "n2", "data": "compatibility_scores"},
@@ -659,10 +857,21 @@ class MechanismEngine:
                     ],
                 },
                 "complexity": "O(n * m * d_k + n * m * d_v)",
-                "applicable_domains": ["machine_learning", "natural_language_processing", "computer_vision"],
-                "known_limitations": ["Quadratic memory/time in sequence length without FlashAttention or sparse/linear approximations"],
+                "applicable_domains": [
+                    "machine_learning",
+                    "natural_language_processing",
+                    "computer_vision",
+                ],
+                "known_limitations": [
+                    "Quadratic memory/time in sequence length without FlashAttention or sparse/linear approximations"
+                ],
                 "verification_status": "verified_conditional",
-                "primitives": ["prim_linear_transformation", "prim_exponential_family_norm", "prim_weighted_aggregation", "prim_function_composition"],
+                "primitives": [
+                    "prim_linear_transformation",
+                    "prim_exponential_family_norm",
+                    "prim_weighted_aggregation",
+                    "prim_function_composition",
+                ],
             },
         ]
 
@@ -678,7 +887,9 @@ class MechanismEngine:
             )
             mid = self.store.upsert_mechanism(m)
             for eq in m.get("equations", []):
-                norm = normalize_math_expression(eq, domain_assumptions=m.get("assumptions", []))
+                norm = normalize_math_expression(
+                    eq, domain_assumptions=m.get("assumptions", [])
+                )
                 norm["mechanism_id"] = mid
                 self.store.upsert_math_expression(norm)
             for pid in m.get("primitives", []):
@@ -748,9 +959,15 @@ class MechanismEngine:
                     "algebraically yields P_i = exp(-E_i/(k_B*T_phys)) / sum_j exp(-E_j/(k_B*T_phys)) "
                     f"(SymPy residual: {sym_check.get('residual', 'n/a')})."
                 ),
-                "creation_method": "symbolically_verified" if sym_verified else "semantic_candidate",
-                "verification_status": "symbolically_verified" if sym_verified else "candidate_available",
-                "verification_method": sym_check.get("verification_method", "sympy_symbolic_substitution"),
+                "creation_method": "symbolically_verified"
+                if sym_verified
+                else "semantic_candidate",
+                "verification_status": "symbolically_verified"
+                if sym_verified
+                else "candidate_available",
+                "verification_method": sym_check.get(
+                    "verification_method", "sympy_symbolic_substitution"
+                ),
             }
         )
 
@@ -767,7 +984,9 @@ class MechanismEngine:
                     "Both employ stochastic differential equations with drift + Gaussian diffusion terms",
                     "NOT mathematically or functionally equivalent: DDM solves a first-passage decision problem; generative diffusion learns a reverse-time score flow for sampling",
                 ],
-                "preserved_invariants": ["Continuous stochastic diffusion trajectory (Ito SDE family)"],
+                "preserved_invariants": [
+                    "Continuous stochastic diffusion trajectory (Ito SDE family)"
+                ],
                 "failure_conditions": [
                     "Conflating perceptual decision boundaries with generative denoising score estimation",
                     "Assuming identical training objectives or inference semantics",
@@ -794,7 +1013,9 @@ class MechanismEngine:
                     "Input score matrix rows S_i in R^m match Softmax real-vector input type",
                     "Softmax simplex output A_i in Delta^(m-1) feeds convex Weighted Aggregation with V",
                 ],
-                "preserved_invariants": ["Row-stochastic weights preserve convex hull of value vectors V"],
+                "preserved_invariants": [
+                    "Row-stochastic weights preserve convex hull of value vectors V"
+                ],
                 "derivation": "Attention composes Linear Bilinear Projection -> Softmax Normalization -> Weighted Aggregation.",
                 "creation_method": "human_reviewed",
                 "verification_status": "verified_conditional",
@@ -823,7 +1044,10 @@ class MechanismEngine:
             [
                 summary_md[:3000],
                 logic_md[:3000],
-                " ".join(c.get("name", "") + " " + c.get("definition", "") for c in concepts[:40]),
+                " ".join(
+                    c.get("name", "") + " " + c.get("definition", "")
+                    for c in concepts[:40]
+                ),
                 " ".join(a.get("name", "") for a in algorithms[:20]),
             ]
         ).lower()
@@ -834,44 +1058,105 @@ class MechanismEngine:
             (
                 "mech_exp_family_softmax",
                 ("softmax", "normalized exponential", "gibbs softmax"),
-                ("logit", "probability", "temperature", "attention", "cross-entropy", "distribution", "classifier"),
+                (
+                    "logit",
+                    "probability",
+                    "temperature",
+                    "attention",
+                    "cross-entropy",
+                    "distribution",
+                    "classifier",
+                ),
             ),
             (
                 "mech_boltzmann_distribution",
-                ("boltzmann distribution", "gibbs distribution", "boltzmann weighting", "canonical ensemble", "boltzmann machine"),
-                ("energy", "partition", "temperature", "hamiltonian", "equilibrium", "statistical"),
+                (
+                    "boltzmann distribution",
+                    "gibbs distribution",
+                    "boltzmann weighting",
+                    "canonical ensemble",
+                    "boltzmann machine",
+                ),
+                (
+                    "energy",
+                    "partition",
+                    "temperature",
+                    "hamiltonian",
+                    "equilibrium",
+                    "statistical",
+                ),
             ),
             (
                 "mech_drift_diffusion_decision",
                 ("drift-diffusion", "drift diffusion model", "ratcliff diffusion"),
-                ("decision", "reaction time", "boundary", "evidence", "choice", "accumulator", "cognitive"),
+                (
+                    "decision",
+                    "reaction time",
+                    "boundary",
+                    "evidence",
+                    "choice",
+                    "accumulator",
+                    "cognitive",
+                ),
             ),
             (
                 "mech_generative_score_diffusion",
-                ("denoising diffusion", "ddpm", "score-based generative", "latent diffusion", "diffusion model"),
-                ("denoising", "noise", "generative", "reverse", "score", "image", "sample"),
+                (
+                    "denoising diffusion",
+                    "ddpm",
+                    "score-based generative",
+                    "latent diffusion",
+                    "diffusion model",
+                ),
+                (
+                    "denoising",
+                    "noise",
+                    "generative",
+                    "reverse",
+                    "score",
+                    "image",
+                    "sample",
+                ),
             ),
             (
                 "mech_bnn_quantization_ste",
                 ("binarized neural network", "binary neural network", "xnor-net"),
-                ("binary", "quantiz", "xnor", "popcount", "1-bit", "straight-through", "weights"),
+                (
+                    "binary",
+                    "quantiz",
+                    "xnor",
+                    "popcount",
+                    "1-bit",
+                    "straight-through",
+                    "weights",
+                ),
             ),
             (
                 "mech_scaled_dot_product_attention",
-                ("scaled dot-product attention", "self-attention", "multi-head attention"),
+                (
+                    "scaled dot-product attention",
+                    "self-attention",
+                    "multi-head attention",
+                ),
                 ("query", "key", "value", "transformer", "softmax", "attention"),
             ),
         ]
 
         for mid, triggers, ctx_clues in rules:
-            if any(tr in text_blob for tr in triggers) and any(cl in text_blob for cl in ctx_clues):
+            if any(tr in text_blob for tr in triggers) and any(
+                cl in text_blob for cl in ctx_clues
+            ):
                 mech = self.store.get_mechanism(mid)
                 if not mech:
                     continue
                 matched_entities = [
-                    c["name"] for c in concepts if any(tr in (c.get("name") or "").lower() for tr in triggers)
+                    c["name"]
+                    for c in concepts
+                    if any(tr in (c.get("name") or "").lower() for tr in triggers)
                 ][:6]
-                mech["source_entities"] = list(dict.fromkeys(mech["source_entities"] + matched_entities))
+                mech["source_entities"] = list(
+                    dict.fromkeys(mech["source_entities"] + matched_entities)
+                )
                 mech["fundamentality_score"] = compute_fundamentality_score(
                     applicable_domains=mech["applicable_domains"],
                     computational_operations=mech["computational_operations"],
@@ -901,7 +1186,9 @@ class MechanismEngine:
         """Identify formally typed vs heuristic mechanism compositions for a scientific goal."""
         mechs = self.store.search_mechanisms(goal, limit=max(6, limit))
         all_mechs = self.store.search_mechanisms("", limit=50)
-        comp_rels = self.store.get_relationships(rel_types=["COMPOSES_WITH", "INSTANTIATES_PRIMITIVE"], limit=50)
+        comp_rels = self.store.get_relationships(
+            rel_types=["COMPOSES_WITH", "INSTANTIATES_PRIMITIVE"], limit=50
+        )
 
         formal_compositions: list[dict[str, Any]] = []
         heuristic_suggestions: list[dict[str, Any]] = []
@@ -913,7 +1200,11 @@ class MechanismEngine:
         for r in comp_rels:
             if r["rel_type"] != "COMPOSES_WITH":
                 continue
-            if not relevant_ids or r["source_id"] in relevant_ids or r["target_id"] in relevant_ids:
+            if (
+                not relevant_ids
+                or r["source_id"] in relevant_ids
+                or r["target_id"] in relevant_ids
+            ):
                 src = mech_by_id.get(r["source_id"])
                 tgt = mech_by_id.get(r["target_id"])
                 formal_compositions.append(
@@ -922,8 +1213,14 @@ class MechanismEngine:
                         "verification_status": r["verification_status"],
                         "creation_method": r["creation_method"],
                         "steps": [
-                            {"mechanism_id": r["source_id"], "name": src["name"] if src else r["source_id"]},
-                            {"mechanism_id": r["target_id"], "name": tgt["name"] if tgt else r["target_id"]},
+                            {
+                                "mechanism_id": r["source_id"],
+                                "name": src["name"] if src else r["source_id"],
+                            },
+                            {
+                                "mechanism_id": r["target_id"],
+                                "name": tgt["name"] if tgt else r["target_id"],
+                            },
                         ],
                         "conditions": r["conditions"],
                         "preserved_invariants": r["preserved_invariants"],
@@ -954,7 +1251,18 @@ class MechanismEngine:
             words = set()
             for t in types_list:
                 for w in re.findall(r"[a-z]+", t.lower()):
-                    if w in ("probability", "distribution", "vector", "real", "simplex", "sample", "latent", "score", "energy", "tensor"):
+                    if w in (
+                        "probability",
+                        "distribution",
+                        "vector",
+                        "real",
+                        "simplex",
+                        "sample",
+                        "latent",
+                        "score",
+                        "energy",
+                        "tensor",
+                    ):
                         words.add(w)
             return words
 
@@ -978,8 +1286,16 @@ class MechanismEngine:
                             "composition_kind": "heuristic_type_compatible_suggestion",
                             "verification_status": "candidate_available",
                             "steps": [
-                                {"mechanism_id": m1["mechanism_id"], "name": m1["name"], "outputs": m1["output_types"]},
-                                {"mechanism_id": m2["mechanism_id"], "name": m2["name"], "inputs": m2["input_types"]},
+                                {
+                                    "mechanism_id": m1["mechanism_id"],
+                                    "name": m1["name"],
+                                    "outputs": m1["output_types"],
+                                },
+                                {
+                                    "mechanism_id": m2["mechanism_id"],
+                                    "name": m2["name"],
+                                    "inputs": m2["input_types"],
+                                },
                             ],
                             "shared_type_interface": overlap,
                             "caveat": (

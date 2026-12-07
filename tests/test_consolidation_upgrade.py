@@ -16,7 +16,10 @@ from paper_consolidator.epistemic import (
     classify_entity_epistemics,
     evaluate_extraction_completeness,
 )
-from paper_consolidator.math_norm import normalize_math_expression, verify_symbolic_mapping
+from paper_consolidator.math_norm import (
+    normalize_math_expression,
+    verify_symbolic_mapping,
+)
 from paper_consolidator.mechanisms import (
     SEED_SCIENTIFIC_PRIMITIVES,
     MechanismEngine,
@@ -60,10 +63,20 @@ def test_lexical_noise_and_normalization():
     assert word_boundary_contains("Attention mechanism", "TIO") is False
 
     # Variant normalization collapses BNN variants cleanly
-    assert normalize_concept_key("Binarized Neural Network") == "binarized neural network"
-    assert normalize_concept_key("Binarized Neural Network (BNN)") == "binarized neural network"
-    assert normalize_concept_key("Binarized Neural Networks") == "binarized neural network"
-    assert extract_base_and_acronym("Binarized Neural Network (BNN)") == ("Binarized Neural Network", "BNN")
+    assert (
+        normalize_concept_key("Binarized Neural Network") == "binarized neural network"
+    )
+    assert (
+        normalize_concept_key("Binarized Neural Network (BNN)")
+        == "binarized neural network"
+    )
+    assert (
+        normalize_concept_key("Binarized Neural Networks") == "binarized neural network"
+    )
+    assert extract_base_and_acronym("Binarized Neural Network (BNN)") == (
+        "Binarized Neural Network",
+        "BNN",
+    )
 
 
 def test_canonical_resolution_disambiguation_and_reversibility(tmp_path: Path):
@@ -130,9 +143,13 @@ def test_canonical_resolution_disambiguation_and_reversibility(tmp_path: Path):
         assert len(qres["senses"]) >= 3
 
     # Context disambiguates LBA cleanly
-    lba_ssd = resolver.resolve_query_term("LBA", context="NVMe SSD flash translation layer L2P indirection")
+    lba_ssd = resolver.resolve_query_term(
+        "LBA", context="NVMe SSD flash translation layer L2P indirection"
+    )
     assert lba_ssd["senses"][0]["discipline"] == "systems_and_storage"
-    lba_cog = resolver.resolve_query_term("LBA", context="Linear Ballistic Accumulator reaction time cognitive decision")
+    lba_cog = resolver.resolve_query_term(
+        "LBA", context="Linear Ballistic Accumulator reaction time cognitive decision"
+    )
     assert lba_cog["senses"][0]["discipline"] == "cognitive_neuroscience"
 
     # Canonical assignments are reversible without deleting audit trail
@@ -187,19 +204,24 @@ def test_mechanisms_primitives_and_compositions(tmp_path: Path):
     assert len(softmax["assumptions"]) >= 3
     assert len(softmax["invariants"]) >= 3
 
-    rels = store.get_relationships(entity_id="mech_exp_family_softmax", rel_types=["MATHEMATICALLY_EQUIVALENT_TO"])
+    rels = store.get_relationships(
+        entity_id="mech_exp_family_softmax", rel_types=["MATHEMATICALLY_EQUIVALENT_TO"]
+    )
     assert len(rels) == 1
     assert rels[0]["creation_method"] == "symbolically_verified"
     assert "T (softmax temperature)" in rels[0]["parameter_mapping"]
 
     comps = engine.find_compositions("softmax attention")
     assert len(comps["formal_compositions"]) >= 1
-    assert compute_fundamentality_score(
-        applicable_domains=["ml", "physics", "info"],
-        computational_operations=["exp", "sum", "div"],
-        supporting_count=8,
-        verification_status="symbolically_verified",
-    ) > 0.5
+    assert (
+        compute_fundamentality_score(
+            applicable_domains=["ml", "physics", "info"],
+            computational_operations=["exp", "sum", "div"],
+            supporting_count=8,
+            verification_status="symbolically_verified",
+        )
+        > 0.5
+    )
 
 
 def test_epistemic_classification():
@@ -238,7 +260,9 @@ def test_epistemic_classification():
     assert comp["open_questions"] == "extraction_incomplete"
 
 
-def test_provenance_hash_verification_and_end_to_end_consolidator_plus_pgis(tmp_path: Path):
+def test_provenance_hash_verification_and_end_to_end_consolidator_plus_pgis(
+    tmp_path: Path,
+):
     # Create a miniature papers.db and a real sample PDF file
     papers_db = tmp_path / "papers.db"
     pdf_file = tmp_path / "sample_softmax.pdf"
@@ -268,15 +292,28 @@ def test_provenance_hash_verification_and_end_to_end_consolidator_plus_pgis(tmp_
         + json.dumps(
             {
                 "concepts": [
-                    {"name": "Softmax Distribution", "description": "Exponential-family normalization over logits with temperature T."},
-                    {"name": "Binarized Neural Network (BNN)", "description": "1-bit quantized neural network."},
+                    {
+                        "name": "Softmax Distribution",
+                        "description": "Exponential-family normalization over logits with temperature T.",
+                    },
+                    {
+                        "name": "Binarized Neural Network (BNN)",
+                        "description": "1-bit quantized neural network.",
+                    },
                     {"name": "e", "description": "noise variable"},
                 ],
                 "theorems": [
-                    {"name": "Shift Invariance", "statement": "Adding a constant c to all logits leaves softmax probabilities unchanged."}
+                    {
+                        "name": "Shift Invariance",
+                        "statement": "Adding a constant c to all logits leaves softmax probabilities unchanged.",
+                    }
                 ],
                 "algorithms": [
-                    {"name": "Numerically Stable Softmax", "pseudocode": "subtract max(z); exp; normalize", "invariant": "sum(p) == 1"}
+                    {
+                        "name": "Numerically Stable Softmax",
+                        "pseudocode": "subtract max(z); exp; normalize",
+                        "invariant": "sum(p) == 1",
+                    }
                 ],
             }
         )
@@ -292,7 +329,10 @@ def test_provenance_hash_verification_and_end_to_end_consolidator_plus_pgis(tmp_
         """,
         (ph, "sample_softmax.pdf", str(pdf_file), logic_md),
     )
-    conn.execute("INSERT INTO ocr_cache VALUES (?, 0, 'Verbatim softmax temperature T > 0 passage.')", (ph,))
+    conn.execute(
+        "INSERT INTO ocr_cache VALUES (?, 0, 'Verbatim softmax temperature T > 0 passage.')",
+        (ph,),
+    )
     conn.commit()
     conn.close()
 
@@ -347,7 +387,9 @@ def test_provenance_hash_verification_and_end_to_end_consolidator_plus_pgis(tmp_
 
     e_res = mcp.dispatch_tool("find_equivalences", {"query": "Softmax"})
     assert e_res["count"] >= 1
-    assert any(eq["creation_method"] == "symbolically_verified" for eq in e_res["equivalences"])
+    assert any(
+        eq["creation_method"] == "symbolically_verified" for eq in e_res["equivalences"]
+    )
 
     c_res = mcp.dispatch_tool("find_compositions", {"goal": "softmax attention"})
     assert len(c_res["formal_compositions"]) >= 1
@@ -356,6 +398,8 @@ def test_provenance_hash_verification_and_end_to_end_consolidator_plus_pgis(tmp_
     assert p_res["found"] is True
     assert p_res["provenance_record"]["verification_status"] == "source_verified"
 
-    psg_res = mcp.dispatch_tool("get_source_passage", {"paper_id": ph, "query": "softmax"})
+    psg_res = mcp.dispatch_tool(
+        "get_source_passage", {"paper_id": ph, "query": "softmax"}
+    )
     assert psg_res["found"] is True
     assert psg_res["provenance_verification_status"] == "source_verified"
