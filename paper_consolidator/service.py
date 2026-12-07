@@ -39,6 +39,7 @@ from paper_consolidator.math_norm import (
     extract_latex_expressions,
     normalize_math_expression,
 )
+from paper_consolidator.mechanism_miner import MechanismMiner
 from paper_consolidator.mechanisms import MechanismEngine
 from paper_consolidator.neo4j_sync import DerivedGraphProjector
 from paper_consolidator.provenance import ProvenanceReconciler
@@ -118,6 +119,7 @@ class PaperConsolidator:
         self.store = ConsolidationStore(config.consolidation_db_path, read_only=False)
         self.resolver = EntityResolver(self.store, config)
         self.mechanisms = MechanismEngine(self.store, config)
+        self.miner = MechanismMiner(self.store, config)
         self.provenance = ProvenanceReconciler(self.store, config)
         self.projector = DerivedGraphProjector(self.store, config)
         self._stop_requested = False
@@ -239,13 +241,15 @@ class PaperConsolidator:
                 ).fetchall()
                 if r["pdf_path"]
             }
-            # Prioritize newest completed papers first so newly ingested papers enter consolidation rapidly,
-            # while incrementally backfilling historical papers across subsequent batches.
+            # 2-phase lightweight discovery: scan ONLY small metadata columns first
+            # (never reading large summary_md/symbolic_logic_md blobs for already-completed rows!),
+            # then fetch full blobs strictly for the selected batch_size hashes.
             cursor = conn.execute(
                 """
-                SELECT paper_hash, paper_name, pdf_path, page_count, model_used,
-                       processed_at, updated_at, sections_completed, summary_md,
-                       symbolic_logic_md, extras_md
+                SELECT paper_hash, pdf_path, updated_at, sections_completed,
+                       length(coalesce(summary_md, '')) AS sum_len,
+                       length(coalesce(symbolic_logic_md, '')) AS log_len,
+                       length(coalesce(extras_md, '')) AS ext_len
                 FROM papers
                 WHERE sections_completed LIKE '%summary%'
                   AND sections_completed LIKE '%logic%'
@@ -254,21 +258,55 @@ class PaperConsolidator:
                 """,
                 (cutoff_iso,),
             )
-            batch: list[dict[str, Any]] = []
+            selected: list[tuple[str, str]] = []
             for row in cursor:
                 if row["pdf_path"] in active_locks:
                     continue
                 secs = set(json.loads(row["sections_completed"] or "[]"))
                 if not MIN_USABLE_SECTIONS.issubset(secs):
                     continue
-                d = dict(row)
-                rev = compute_source_revision_hash(d)
-                if completed_revs.get(d["paper_hash"]) == rev:
+                rev_payload = "|".join(
+                    [
+                        str(row["paper_hash"] or ""),
+                        str(row["updated_at"] or ""),
+                        str(row["sections_completed"] or ""),
+                        str(row["sum_len"]),
+                        str(row["log_len"]),
+                        str(row["ext_len"]),
+                        SCHEMA_VERSION,
+                        ALGO_VERSION,
+                    ]
+                )
+                rev = hashlib.sha256(rev_payload.encode("utf-8")).hexdigest()[:16]
+                if completed_revs.get(row["paper_hash"]) == rev:
                     continue
-                d["_source_revision_hash"] = rev
-                batch.append(d)
-                if len(batch) >= batch_size:
+                selected.append((row["paper_hash"], rev))
+                if len(selected) >= batch_size:
                     break
+
+            if not selected:
+                return []
+
+            rev_map = dict(selected)
+            hashes = [h for h, _ in selected]
+            placeholders = ",".join("?" for _ in hashes)
+            full_rows = conn.execute(
+                f"""
+                SELECT paper_hash, paper_name, pdf_path, page_count, model_used,
+                       processed_at, updated_at, sections_completed, summary_md,
+                       symbolic_logic_md, extras_md
+                FROM papers
+                WHERE paper_hash IN ({placeholders})
+                """,
+                hashes,
+            ).fetchall()
+            by_hash = {r["paper_hash"]: dict(r) for r in full_rows}
+            batch: list[dict[str, Any]] = []
+            for h in hashes:
+                if h in by_hash:
+                    d = by_hash[h]
+                    d["_source_revision_hash"] = rev_map[h]
+                    batch.append(d)
             return batch
         finally:
             conn.close()
@@ -451,7 +489,8 @@ class PaperConsolidator:
                 last_heartbeat_at=now_iso(),
             )
             try:
-                self.consolidate_paper(row, in_ocr_cache=(ph in ocr_set))
+                with self.store.transaction():
+                    self.consolidate_paper(row, in_ocr_cache=(ph in ocr_set))
                 processed += 1
             except Exception as exc:
                 failed += 1
@@ -545,8 +584,25 @@ class PaperConsolidator:
                         service_state="running", last_heartbeat_at=now_iso()
                     )
                     self.run_batch(sync_neo4j=self.config.sync_to_neo4j)
-                    # Periodically reconcile provenance every 20 cycles
+                    # Periodically mine emerging FormalMechanisms from consolidated concepts
+                    if cycles > 0 and cycles % 10 == 0:
+                        self.store.update_control(
+                            current_task="mining_formal_mechanisms",
+                            last_heartbeat_at=now_iso(),
+                        )
+                        self.miner.mine_candidate_mechanisms(
+                            min_supporting_papers=3, limit=25
+                        )
+                        self.store.update_control(
+                            current_task="idle", last_heartbeat_at=now_iso()
+                        )
+                    # Periodically index moved local PDFs and reconcile provenance every 20 cycles
                     if cycles % 20 == 0:
+                        self.store.update_control(
+                            current_task="indexing_pdf_inventory",
+                            last_heartbeat_at=now_iso(),
+                        )
+                        self.provenance.index_pdf_roots(max_new_files=500)
                         self.store.update_control(
                             current_task="reconciling_provenance",
                             last_heartbeat_at=now_iso(),

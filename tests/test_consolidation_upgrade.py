@@ -403,3 +403,104 @@ def test_provenance_hash_verification_and_end_to_end_consolidator_plus_pgis(
     )
     assert psg_res["found"] is True
     assert psg_res["provenance_verification_status"] == "source_verified"
+
+
+def test_batched_transactions_fts5_pdf_inventory_yaml_and_mechanism_miner(
+    tmp_path: Path,
+):
+    from paper_consolidator.embeddings import EmbeddingIndex, _cosine
+    from paper_consolidator.mechanism_miner import MechanismMiner
+    from paper_consolidator.ontology_loader import load_yaml_list
+
+    # 1. YAML ontologies load cleanly
+    prims = load_yaml_list("primitives.yaml", "primitives", [])
+    senses = load_yaml_list("disambiguation_senses.yaml", "senses", [])
+    assert len(prims) == 25
+    assert len(senses) >= 15
+
+    # 2. Batched transaction commits cleanly & rolls back on error
+    store = ConsolidationStore(tmp_path / "perf.db")
+    with store.transaction():
+        store.upsert_canonical_concept(
+            {
+                "preferred_name": "FlashAttention Tiled Softmax",
+                "normalized_key": "flashattention tiled softmax",
+                "definition": (
+                    "IO-aware exact tiled attention algorithm computing online "
+                    "softmax and weighted aggregation in SRAM."
+                ),
+                "disciplines": ["machine_learning", "systems_and_storage"],
+                "supporting_papers": ["p1", "p2", "p3", "p4"],
+                "source_entities": ["FlashAttention"],
+            }
+        )
+    try:
+        with store.transaction():
+            store.upsert_canonical_concept(
+                {
+                    "preferred_name": "Should Rollback Concept",
+                    "normalized_key": "should rollback concept",
+                    "definition": "Temporary test concept.",
+                }
+            )
+            raise RuntimeError("forced rollback")
+    except RuntimeError:
+        pass
+    assert store.get_canonical_by_key("should rollback concept") == []
+
+    # 3. FTS5 search finds canonical concept fast
+    hits = store.search_canonical_concepts("IO-aware tiled attention")
+    assert (
+        len(hits) >= 1 and hits[0]["preferred_name"] == "FlashAttention Tiled Softmax"
+    )
+
+    # 4. MechanismMiner promotes high-support canonical concept into candidate FormalMechanism
+    engine = MechanismEngine(store)
+    engine.seed_primitives()
+    miner = MechanismMiner(store)
+    mres = miner.mine_candidate_mechanisms(min_supporting_papers=3, limit=10)
+    assert mres["mined_mechanisms"] >= 1
+    assert mres["primitive_links"] >= 1
+    mined_hits = store.search_mechanisms("FlashAttention")
+    assert len(mined_hits) >= 1
+    assert mined_hits[0]["verification_status"] == "candidate_available"
+
+    # 5. Persistent pdf_inventory indexes moved PDF and repairs extraction_only in O(1)
+    corpus_dir = tmp_path / "pdf_corpus"
+    corpus_dir.mkdir()
+    moved_pdf = corpus_dir / "moved_paper.pdf"
+    pdf_bytes = b"%PDF-1.4\nMoved corpus PDF content\n%%EOF"
+    moved_pdf.write_bytes(pdf_bytes)
+    ph = hashlib.sha256(pdf_bytes).hexdigest()[:16]
+
+    ccfg = ConsolidatorConfig(
+        papers_db_path=tmp_path / "missing.db",
+        consolidation_db_path=tmp_path / "perf.db",
+        pdf_search_roots=[corpus_dir],
+    )
+    reconciler = ProvenanceReconciler(store, ccfg)
+    idx_res = reconciler.index_pdf_roots(max_new_files=100)
+    assert idx_res["newly_indexed"] == 1
+    assert store.lookup_pdf_by_hash(ph) == str(moved_pdf)
+    idx_res2 = reconciler.index_pdf_roots(max_new_files=100)
+    assert idx_res2["newly_indexed"] == 0 and idx_res2["skipped_unchanged"] == 1
+
+    # Audit a paper whose registered pdf_path is dead -> auto-repaired via pdf_inventory!
+    rep = reconciler.audit_single_sqlite_paper(
+        {
+            "paper_hash": ph,
+            "paper_name": "old_name.pdf",
+            "pdf_path": "/nonexistent/old_path.pdf",
+            "sections_completed": '["summary", "logic"]',
+            "summary_md": "# Summary: Moved Paper",
+        },
+        in_ocr_cache=False,
+    )
+    assert rep["verification_status"] == "source_verified"
+    assert rep["verified_pdf_path"] == str(moved_pdf)
+
+    # 6. Embedding helper respects disabled-by-default and cosine math is exact
+    eidx = EmbeddingIndex(tmp_path / "perf.db", enabled=False)
+    assert eidx.search_similar("softmax") == []
+    assert abs(_cosine([1.0, 0.0], [1.0, 0.0]) - 1.0) < 1e-6
+    assert abs(_cosine([1.0, 0.0], [0.0, 1.0]) - 0.0) < 1e-6

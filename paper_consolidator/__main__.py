@@ -48,6 +48,19 @@ def main() -> int:
     p_prov.add_argument("--limit", type=int, default=250)
     p_prov.add_argument("--no-hash-verify", action="store_true")
 
+    p_idx = sub.add_parser(
+        "index-pdfs",
+        help="Incrementally build persistent SHA-256 PDF inventory for O(1) provenance repair.",
+    )
+    p_idx.add_argument("--max-new", type=int, default=5000)
+
+    p_mine = sub.add_parser(
+        "mine-mechanisms",
+        help="Mine candidate FormalMechanisms from high-support consolidated concepts.",
+    )
+    p_mine.add_argument("--min-papers", type=int, default=3)
+    p_mine.add_argument("--limit", type=int, default=50)
+
     sub.add_parser(
         "status", help="Show consolidation coverage and service status JSON."
     )
@@ -92,6 +105,21 @@ def main() -> int:
             limit=args.limit,
             repair_neo4j_only=True,
             verify_hashes=not args.no_hash_verify,
+        )
+        print(json.dumps(res, indent=2))
+        return 0
+
+    if args.cmd == "index-pdfs":
+        svc = PaperConsolidator(cfg)
+        res = svc.provenance.index_pdf_roots(max_new_files=args.max_new)
+        print(json.dumps(res, indent=2))
+        return 0
+
+    if args.cmd == "mine-mechanisms":
+        svc = PaperConsolidator(cfg)
+        res = svc.miner.mine_candidate_mechanisms(
+            min_supporting_papers=args.min_papers,
+            limit=args.limit,
         )
         print(json.dumps(res, indent=2))
         return 0

@@ -1,0 +1,243 @@
+version: 1.0.0
+primitives:
+- primitive_id: prim_arithmetic_algebraic
+  name: Arithmetic and Algebraic Transformation
+  category: algebra
+  description: Pointwise or symbolic arithmetic, polynomial, or rational algebraic manipulation.
+  input_signature: numeric_or_symbolic_expression
+  output_signature: transformed_expression
+  invariants:
+  - field_axioms_on_domain
+  formal_template: y = f_alg(x; theta)
+- primitive_id: prim_function_composition
+  name: Function Composition
+  category: composition
+  description: Sequential chaining of operators g o f where codomain(f) is compatible with domain(g).
+  input_signature: 'f: A -> B, g: B -> C'
+  output_signature: '(g o f): A -> C'
+  invariants:
+  - associativity
+  - type_domain_compatibility
+  formal_template: (g o f)(x) = g(f(x))
+- primitive_id: prim_exponential_family_norm
+  name: Exponential-Family Normalization
+  category: probability_and_physics
+  description: Exponentiate scaled scores/energies and normalize by the partition function onto the probability
+    simplex.
+  input_signature: real_vector_scores_or_energies, positive_scale_or_temperature
+  output_signature: probability_distribution_on_simplex
+  invariants:
+  - nonnegative_probabilities
+  - sum_equals_one
+  - shift_invariance
+  formal_template: p_i = exp(s_i / tau) / sum_j exp(s_j / tau)
+- primitive_id: prim_linear_transformation
+  name: Linear Transformation
+  category: linear_algebra
+  description: Affine or linear map y = W x (+ b) preserving superposition over vector spaces.
+  input_signature: vector_x_in_R^d, operator_W_in_R^(m x d)
+  output_signature: vector_y_in_R^m
+  invariants:
+  - linearity_superposition
+  - non_commutativity_of_matrix_products
+  formal_template: y = W * x + b
+- primitive_id: prim_weighted_aggregation
+  name: Weighted Aggregation
+  category: aggregation
+  description: Combine multiple values via normalized or unnormalized weights (expectations, attention
+    pooling, convex combinations).
+  input_signature: values_v_i, weights_w_i
+  output_signature: aggregated_value
+  invariants:
+  - convex_hull_preservation_when_weights_on_simplex
+  formal_template: y = sum_i w_i * v_i
+- primitive_id: prim_optimization
+  name: Optimization
+  category: optimization
+  description: Select parameters minimizing or maximizing an objective subject to feasible constraints.
+  input_signature: objective_L(theta), feasible_set_Omega
+  output_signature: optimal_or_stationary_theta*
+  invariants:
+  - feasibility_membership
+  formal_template: theta* = argmin_{theta in Omega} L(theta)
+- primitive_id: prim_gradient_update
+  name: Gradient-Based Update
+  category: optimization
+  description: Iterative parameter update following (preconditioned/stochastic) first-order derivatives.
+  input_signature: params_theta_t, gradient_g_t, step_size_eta
+  output_signature: params_theta_{t+1}
+  invariants:
+  - local_descent_under_smoothness_and_small_eta
+  formal_template: theta_{t+1} = theta_t - eta * g_t
+- primitive_id: prim_fixed_point_iteration
+  name: Fixed-Point Iteration
+  category: dynamical_systems
+  description: Repeated application x_{t+1} = T(x_t) converging to x* = T(x*) under contraction conditions.
+  input_signature: initial_state_x0, operator_T
+  output_signature: fixed_point_x*
+  invariants:
+  - banach_uniqueness_under_contraction
+  formal_template: x_{t+1} = T(x_t)
+- primitive_id: prim_state_transition
+  name: State Transition
+  category: dynamical_systems
+  description: Deterministic or stochastic evolution s_{t+1} ~ P(. | s_t, a_t) of system state.
+  input_signature: state_s_t, optional_action_or_input_a_t
+  output_signature: next_state_s_{t+1}
+  invariants:
+  - markov_property_when_memoryless
+  formal_template: s_{t+1} = F(s_t, u_t, eps_t)
+- primitive_id: prim_stochastic_sampling
+  name: Stochastic Sampling
+  category: probability_and_physics
+  description: Draw realizations from a probability distribution or stochastic differential process.
+  input_signature: probability_distribution_or_kernel
+  output_signature: random_sample_x
+  invariants:
+  - distribution_fidelity_or_asymptotic_stationarity
+  formal_template: x ~ p(x | theta)
+- primitive_id: prim_conditional_probability
+  name: Conditional Probability
+  category: probability_and_physics
+  description: Conditioning a joint measure on observed events or covariates p(Y | X = x).
+  input_signature: joint_distribution_p(X,Y), observation_x
+  output_signature: conditional_distribution_p(Y|X=x)
+  invariants:
+  - kolmogorov_probability_axioms
+  formal_template: p(y | x) = p(x, y) / p(x)
+- primitive_id: prim_bayesian_update
+  name: Bayesian Update
+  category: probability_and_physics
+  description: Update prior belief p(theta) using likelihood p(D|theta) into posterior p(theta|D).
+  input_signature: prior_p(theta), likelihood_p(D|theta)
+  output_signature: posterior_p(theta|D)
+  invariants:
+  - posterior_normalization
+  - coherence_under_sequential_updates
+  formal_template: p(theta | D) = p(D | theta) * p(theta) / Z(D)
+- primitive_id: prim_graph_traversal
+  name: Graph Traversal
+  category: graphs_and_search
+  description: Structured exploration of vertices and edges (BFS, DFS, shortest paths, bounded neighborhoods).
+  input_signature: graph_G=(V,E), start_nodes
+  output_signature: visited_subgraph_or_paths
+  invariants:
+  - reachability_soundness
+  formal_template: traverse(G, s, depth_bound)
+- primitive_id: prim_message_passing
+  name: Message Passing
+  category: graphs_and_search
+  description: Iterative local exchange and aggregation of messages across neighbors in a graph or factor
+    graph.
+  input_signature: graph_G, node_states_h_v, edge_features
+  output_signature: updated_node_states_h'_v
+  invariants:
+  - permutation_equivariance
+  formal_template: h_v^{(t+1)} = U(h_v^{(t)}, AGG_{u in N(v)} M(h_v, h_u, e_{uv}))
+- primitive_id: prim_information_transfer
+  name: Information Transfer
+  category: information_theory
+  description: Transmission, compression, or divergence minimization of information across channels or
+    representations.
+  input_signature: source_distribution_or_signal, channel_or_encoder
+  output_signature: encoded_or_transferred_signal
+  invariants:
+  - data_processing_inequality
+  - nonnegative_kl_and_mutual_information
+  formal_template: I(X; Y) = D_KL(p(X,Y) || p(X)p(Y))
+- primitive_id: prim_feedback_control
+  name: Feedback and Control
+  category: control
+  description: Closed-loop regulation computing control inputs from observed state error relative to a
+    setpoint.
+  input_signature: state_estimate_x_t, reference_r_t
+  output_signature: control_signal_u_t
+  invariants:
+  - lyapunov_stability_under_gain_bounds
+  formal_template: u_t = K(r_t - y_t)
+- primitive_id: prim_constraint_satisfaction
+  name: Constraint Satisfaction
+  category: logic_and_constraints
+  description: Assign variables satisfying a set of hard logical, algebraic, or resource constraints.
+  input_signature: variables_V, domains_D, constraints_C
+  output_signature: feasible_assignment_or_unsat
+  invariants:
+  - all_constraints_satisfied
+  formal_template: 'forall c in C: c(assignment) = True'
+- primitive_id: prim_conservation
+  name: Conservation
+  category: physics_and_invariants
+  description: Preservation of a conserved scalar or tensor quantity (mass, energy, probability mass,
+    flux) across transitions.
+  input_signature: state_trajectory_x(t), conserved_functional_Q
+  output_signature: invariant_quantity_Q(x(t))=const
+  invariants:
+  - dQ_dt_equals_zero
+  formal_template: dQ/dt = 0
+- primitive_id: prim_symmetry_invariance
+  name: Symmetry and Invariance
+  category: physics_and_invariants
+  description: Equivariance or invariance of an operator under a transformation group G.
+  input_signature: group_action_g_in_G, operator_f
+  output_signature: invariant_or_equivariant_output
+  invariants:
+  - f(g.x) = f(x) or g'.f(x)
+  formal_template: f(T_g(x)) = T'_g(f(x))
+- primitive_id: prim_recurrence
+  name: Recurrence
+  category: dynamical_systems
+  description: Inductive or temporal recurrence defining step t in terms of prior states h_{t-1}, ...,
+    h_{t-k}.
+  input_signature: sequence_x_t, hidden_state_h_{t-1}
+  output_signature: updated_state_h_t
+  invariants:
+  - causal_temporal_ordering
+  formal_template: h_t = R(h_{t-1}, x_t)
+- primitive_id: prim_search
+  name: Search
+  category: graphs_and_search
+  description: Systematic or heuristic exploration of a hypothesis, state, or solution space.
+  input_signature: search_space_S, goal_or_heuristic_h
+  output_signature: solution_or_best_candidate
+  invariants:
+  - admissibility_optimality_when_applicable
+  formal_template: search(S, transition, heuristic)
+- primitive_id: prim_projection
+  name: Projection
+  category: linear_algebra
+  description: Idempotent mapping of an object onto a subspace, manifold, or quantized/feasible set.
+  input_signature: point_x, target_set_or_subspace_C
+  output_signature: projected_point_Pi_C(x)
+  invariants:
+  - idempotence_Pi(Pi(x))=Pi(x)
+  - target_membership
+  formal_template: Pi_C(x) = argmin_{y in C} ||x - y||
+- primitive_id: prim_decomposition
+  name: Decomposition
+  category: linear_algebra
+  description: Factorization of a complex operator, matrix, tensor, or distribution into simpler structured
+    components.
+  input_signature: composite_object_M
+  output_signature: factor_tuple_(F_1, ..., F_k)
+  invariants:
+  - reconstruction_fidelity
+  formal_template: M = F_1 * F_2 * ... * F_k
+- primitive_id: prim_approximation
+  name: Approximation
+  category: numerical_analysis
+  description: Controlled surrogate replacing an intractable operator or distribution within bounded error.
+  input_signature: exact_target_f, approximation_family_F
+  output_signature: surrogate_f_hat_with_error_bound
+  invariants:
+  - error_bound_valid_on_domain
+  formal_template: '||f - f_hat|| <= epsilon'
+- primitive_id: prim_verification
+  name: Verification
+  category: logic_and_constraints
+  description: Formal, symbolic, cryptographic, or empirical check validating whether a claim or invariant
+    holds.
+  input_signature: candidate_claim_or_artifact, specification_or_evidence
+  output_signature: verification_verdict_and_certificate
+  invariants:
+  - soundness_of_certificate
+  formal_template: verify(claim, spec) -> {verified, refuted, inconclusive}

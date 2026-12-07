@@ -16,7 +16,11 @@ from neo4j import GraphDatabase, Query
 
 from paper_consolidator import ALGO_VERSION
 from paper_consolidator.config import ConsolidatorConfig
-from paper_consolidator.store import ConsolidationStore, SCIENTIFIC_RELATIONSHIP_TYPES
+from paper_consolidator.store import (
+    SCIENTIFIC_RELATIONSHIP_TYPES,
+    ConsolidationStore,
+    now_iso,
+)
 
 logger = logging.getLogger("paper_consolidator.neo4j_sync")
 
@@ -59,10 +63,14 @@ class DerivedGraphProjector:
                     )
 
     def project_all(
-        self, *, max_concepts: int = 500, max_assignments: int = 1000
+        self,
+        *,
+        max_concepts: int = 2000,
+        max_assignments: int = 4000,
+        incremental: bool = True,
     ) -> dict[str, Any]:
         """Idempotently project derived canonical concepts, senses, primitives, mechanisms,
-        and typed relationships into Neo4j."""
+        and typed relationships into Neo4j using incremental dirty-tracking watermarks."""
         if not self.config.sync_to_neo4j:
             return {"synced": False, "reason": "sync_to_neo4j disabled"}
         try:
@@ -72,6 +80,11 @@ class DerivedGraphProjector:
                 "Derived Neo4j projection skipped (Neo4j unreachable): %s", exc
             )
             return {"synced": False, "error": str(exc)}
+
+        since_ts = (
+            self.store.get_watermark("neo4j_last_synced_at", "") if incremental else ""
+        )
+        sync_started_at = now_iso()
 
         counts = {
             "primitives": 0,
@@ -85,36 +98,81 @@ class DerivedGraphProjector:
             self.ensure_indexes(driver)
             conn = self.store._connect()
             try:
-                prims = self.store.list_primitives()
-                ccs = [
-                    self.store._hydrate_canonical(r)
-                    for r in conn.execute(
-                        "SELECT * FROM canonical_concepts ORDER BY supporting_papers_count DESC LIMIT ?",
-                        (max_concepts,),
-                    ).fetchall()
-                ]
-                senses = [
-                    dict(r)
-                    for r in conn.execute(
-                        "SELECT * FROM concept_senses LIMIT 500"
-                    ).fetchall()
-                ]
-                assigns = [
-                    dict(r)
-                    for r in conn.execute(
-                        "SELECT * FROM concept_assignments WHERE reversible_active = 1 LIMIT ?",
-                        (max_assignments,),
-                    ).fetchall()
-                ]
-                mechs = [
-                    self.store._hydrate_mechanism(r)
-                    for r in conn.execute(
-                        "SELECT * FROM formal_mechanisms LIMIT 200"
-                    ).fetchall()
-                ]
-                rels = self.store.get_relationships(limit=500)
+                prims = (
+                    self.store.list_primitives()
+                    if not since_ts
+                    else [p for p in self.store.list_primitives() if not since_ts]
+                )
+                if since_ts:
+                    ccs = [
+                        self.store._hydrate_canonical(r)
+                        for r in conn.execute(
+                            "SELECT * FROM canonical_concepts WHERE updated_at >= ? ORDER BY updated_at ASC LIMIT ?",
+                            (since_ts, max_concepts),
+                        ).fetchall()
+                    ]
+                    senses = [
+                        dict(r)
+                        for r in conn.execute(
+                            "SELECT * FROM concept_senses WHERE updated_at >= ? LIMIT 1000",
+                            (since_ts,),
+                        ).fetchall()
+                    ]
+                    assigns = [
+                        dict(r)
+                        for r in conn.execute(
+                            "SELECT * FROM concept_assignments WHERE reversible_active = 1 AND updated_at >= ? ORDER BY updated_at ASC LIMIT ?",
+                            (since_ts, max_assignments),
+                        ).fetchall()
+                    ]
+                    mechs = [
+                        self.store._hydrate_mechanism(r)
+                        for r in conn.execute(
+                            "SELECT * FROM formal_mechanisms WHERE updated_at >= ? LIMIT 500",
+                            (since_ts,),
+                        ).fetchall()
+                    ]
+                    rels = [
+                        self.store._hydrate_relationship(r)
+                        for r in conn.execute(
+                            "SELECT * FROM scientific_relationships WHERE updated_at >= ? LIMIT 1000",
+                            (since_ts,),
+                        ).fetchall()
+                    ]
+                else:
+                    ccs = [
+                        self.store._hydrate_canonical(r)
+                        for r in conn.execute(
+                            "SELECT * FROM canonical_concepts ORDER BY supporting_papers_count DESC LIMIT ?",
+                            (max_concepts,),
+                        ).fetchall()
+                    ]
+                    senses = [
+                        dict(r)
+                        for r in conn.execute(
+                            "SELECT * FROM concept_senses LIMIT 1000"
+                        ).fetchall()
+                    ]
+                    assigns = [
+                        dict(r)
+                        for r in conn.execute(
+                            "SELECT * FROM concept_assignments WHERE reversible_active = 1 LIMIT ?",
+                            (max_assignments,),
+                        ).fetchall()
+                    ]
+                    mechs = [
+                        self.store._hydrate_mechanism(r)
+                        for r in conn.execute(
+                            "SELECT * FROM formal_mechanisms LIMIT 500"
+                        ).fetchall()
+                    ]
+                    rels = self.store.get_relationships(limit=1000)
             finally:
                 conn.close()
+
+            def _chunks(seq: list[Any], size: int = 500):
+                for idx in range(0, len(seq), size):
+                    yield seq[idx : idx + size]
 
             with driver.session() as session:
                 # 1. Scientific Primitives
@@ -136,7 +194,7 @@ class DerivedGraphProjector:
                     ).consume()
                     counts["primitives"] = len(prims)
 
-                # 2. Canonical Concepts (G_2)
+                # 2. Canonical Concepts (G_2, chunked UNWIND)
                 if ccs:
                     cc_payload = [
                         {
@@ -154,51 +212,53 @@ class DerivedGraphProjector:
                         }
                         for c in ccs
                     ]
-                    session.run(
-                        """
-                        UNWIND $rows AS row
-                        MERGE (cc:CanonicalConcept {canonical_id: row.canonical_id})
-                        SET cc.preferred_name = row.preferred_name,
-                            cc.normalized_key = row.normalized_key,
-                            cc.definition = row.definition,
-                            cc.aliases = row.aliases,
-                            cc.aliases_text = row.aliases_text,
-                            cc.disciplines = row.disciplines,
-                            cc.supporting_papers_count = row.supporting_papers_count,
-                            cc.source_entity_count = row.source_entity_count,
-                            cc.ambiguity_score = row.ambiguity_score,
-                            cc.verification_status = row.verification_status,
-                            cc.consolidation_version = $ver
-                        """,
-                        {"rows": cc_payload, "ver": ALGO_VERSION},
-                    ).consume()
+                    for chunk in _chunks(cc_payload, 500):
+                        session.run(
+                            """
+                            UNWIND $rows AS row
+                            MERGE (cc:CanonicalConcept {canonical_id: row.canonical_id})
+                            SET cc.preferred_name = row.preferred_name,
+                                cc.normalized_key = row.normalized_key,
+                                cc.definition = row.definition,
+                                cc.aliases = row.aliases,
+                                cc.aliases_text = row.aliases_text,
+                                cc.disciplines = row.disciplines,
+                                cc.supporting_papers_count = row.supporting_papers_count,
+                                cc.source_entity_count = row.source_entity_count,
+                                cc.ambiguity_score = row.ambiguity_score,
+                                cc.verification_status = row.verification_status,
+                                cc.consolidation_version = $ver
+                            """,
+                            {"rows": chunk, "ver": ALGO_VERSION},
+                        ).consume()
                     counts["canonical_concepts"] = len(cc_payload)
 
                 # 3. Concept Senses
                 if senses:
-                    session.run(
-                        """
-                        UNWIND $rows AS row
-                        MERGE (s:ConceptSense {sense_id: row.sense_id})
-                        SET s.term = row.term,
-                            s.normalized_term = row.normalized_term,
-                            s.discipline = row.discipline,
-                            s.mechanism_summary = row.mechanism_summary,
-                            s.inputs_outputs = row.inputs_outputs,
-                            s.governing_assumptions = row.governing_assumptions,
-                            s.verification_status = row.verification_status,
-                            s.consolidation_version = $ver
-                        WITH s, row
-                        MATCH (cc:CanonicalConcept {canonical_id: row.canonical_id})
-                        MERGE (cc)-[r:HAS_SENSE]->(s)
-                        SET r.consolidation_version = $ver,
-                            r.creation_method = 'semantic_candidate'
-                        """,
-                        {"rows": senses, "ver": ALGO_VERSION},
-                    ).consume()
+                    for chunk in _chunks(senses, 500):
+                        session.run(
+                            """
+                            UNWIND $rows AS row
+                            MERGE (s:ConceptSense {sense_id: row.sense_id})
+                            SET s.term = row.term,
+                                s.normalized_term = row.normalized_term,
+                                s.discipline = row.discipline,
+                                s.mechanism_summary = row.mechanism_summary,
+                                s.inputs_outputs = row.inputs_outputs,
+                                s.governing_assumptions = row.governing_assumptions,
+                                s.verification_status = row.verification_status,
+                                s.consolidation_version = $ver
+                            WITH s, row
+                            MATCH (cc:CanonicalConcept {canonical_id: row.canonical_id})
+                            MERGE (cc)-[r:HAS_SENSE]->(s)
+                            SET r.consolidation_version = $ver,
+                                r.creation_method = 'semantic_candidate'
+                            """,
+                            {"rows": chunk, "ver": ALGO_VERSION},
+                        ).consume()
                     counts["senses"] = len(senses)
 
-                # 4. Paper-local Concept -> CanonicalConcept assignments (non-destructive)
+                # 4. Paper-local Concept -> CanonicalConcept assignments (chunked, non-destructive)
                 for rel_type in (
                     "INSTANCE_OF",
                     "ALIAS_OF",
@@ -208,20 +268,21 @@ class DerivedGraphProjector:
                     subset = [a for a in assigns if a["relation_type"] == rel_type]
                     if not subset:
                         continue
-                    session.run(
-                        f"""
-                        UNWIND $rows AS row
-                        MATCH (c:Concept {{name: row.source_concept_name}})
-                        MATCH (cc:CanonicalConcept {{canonical_id: row.canonical_id}})
-                        MERGE (c)-[r:{rel_type} {{assignment_id: row.assignment_id}}]->(cc)
-                        SET r.confidence = row.confidence,
-                            r.match_method = row.match_method,
-                            r.creation_method = row.creation_method,
-                            r.verification_status = row.verification_status,
-                            r.consolidation_version = $ver
-                        """,
-                        {"rows": subset, "ver": ALGO_VERSION},
-                    ).consume()
+                    for chunk in _chunks(subset, 500):
+                        session.run(
+                            f"""
+                            UNWIND $rows AS row
+                            MATCH (c:Concept {{name: row.source_concept_name}})
+                            MATCH (cc:CanonicalConcept {{canonical_id: row.canonical_id}})
+                            MERGE (c)-[r:{rel_type} {{assignment_id: row.assignment_id}}]->(cc)
+                            SET r.confidence = row.confidence,
+                                r.match_method = row.match_method,
+                                r.creation_method = row.creation_method,
+                                r.verification_status = row.verification_status,
+                                r.consolidation_version = $ver
+                            """,
+                            {"rows": chunk, "ver": ALGO_VERSION},
+                        ).consume()
                     counts["assignments"] += len(subset)
 
                 # 5. Formal Mechanisms (G_3)
@@ -318,7 +379,8 @@ class DerivedGraphProjector:
                     ).consume()
                     counts["relationships"] += 1
 
-            return {"synced": True, "counts": counts}
+            self.store.set_watermark("neo4j_last_synced_at", sync_started_at)
+            return {"synced": True, "incremental": bool(since_ts), "counts": counts}
         except Exception as exc:
             logger.warning("Derived Neo4j projection error: %s", exc)
             return {"synced": False, "error": str(exc), "partial_counts": counts}

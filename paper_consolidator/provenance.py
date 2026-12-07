@@ -62,6 +62,63 @@ class ProvenanceReconciler:
         conn.execute("PRAGMA busy_timeout=5000")
         return conn
 
+    def index_pdf_roots(self, *, max_new_files: int = 2000) -> dict[str, int]:
+        """Incrementally build persistent SHA-256[:16] -> pdf_path inventory for O(1) provenance repair.
+
+        Skips files whose (path, size, mtime) are already recorded so repeated runs are fast.
+        """
+        existing = self.store.get_indexed_pdf_paths()
+        batch: list[tuple[str, str, int, float]] = []
+        scanned = 0
+        indexed = 0
+        skipped_unchanged = 0
+
+        for root in self.config.pdf_search_roots:
+            if not root.exists():
+                continue
+            for dirpath, _dirnames, filenames in os.walk(root):
+                for fn in filenames:
+                    if not fn.lower().endswith(".pdf"):
+                        continue
+                    scanned += 1
+                    fpath = Path(dirpath) / fn
+                    fstr = str(fpath)
+                    try:
+                        st = fpath.stat()
+                    except OSError:
+                        continue
+                    prev = existing.get(fstr)
+                    if (
+                        prev is not None
+                        and prev[0] == st.st_size
+                        and abs(prev[1] - st.st_mtime) < 1e-3
+                    ):
+                        skipped_unchanged += 1
+                        continue
+                    h16 = compute_pdf_hash16(fpath)
+                    if h16:
+                        batch.append((h16, fstr, int(st.st_size), float(st.st_mtime)))
+                        indexed += 1
+                        if len(batch) >= 200:
+                            self.store.upsert_pdf_inventory_batch(batch)
+                            batch.clear()
+                    if indexed >= max_new_files:
+                        break
+                if indexed >= max_new_files:
+                    break
+            if indexed >= max_new_files:
+                break
+
+        if batch:
+            self.store.upsert_pdf_inventory_batch(batch)
+
+        return {
+            "scanned": scanned,
+            "newly_indexed": indexed,
+            "skipped_unchanged": skipped_unchanged,
+            "total_inventory": self.store.get_pdf_inventory_count(),
+        }
+
     def audit_single_sqlite_paper(
         self,
         row: dict[str, Any],
@@ -126,15 +183,27 @@ class ProvenanceReconciler:
                 else "partial_ingestion"
             )
             notes = "Original PDF not at registered path, but verbatim OCR text exists in ocr_cache."
-        elif ALL_SECTIONS.issubset(secs) or MIN_USABLE_SECTIONS.issubset(secs):
-            status = "extraction_only"
-            notes = "SQLite extractions exist, but registered PDF is missing on disk and no ocr_cache entry."
-        elif secs:
-            status = "partial_ingestion"
-            notes = "Partial sections extracted and original PDF missing."
         else:
-            status = "metadata_only"
-            notes = "Metadata row present without completed extractions or accessible source."
+            # O(1) lookup in persistent hash-verified pdf_inventory (repairs moved PDFs!)
+            inv_path = self.store.lookup_pdf_by_hash(ph)
+            if inv_path and os.path.isfile(inv_path):
+                verified_path = inv_path
+                verified_prefix = ph
+                status = (
+                    "source_verified"
+                    if MIN_USABLE_SECTIONS.issubset(secs)
+                    else "partial_ingestion"
+                )
+                notes = f"Registered PDF moved; repaired via exact SHA-256 pdf_inventory match at {inv_path}."
+            elif ALL_SECTIONS.issubset(secs) or MIN_USABLE_SECTIONS.issubset(secs):
+                status = "extraction_only"
+                notes = "SQLite extractions exist, but registered PDF is missing on disk and no ocr_cache entry."
+            elif secs:
+                status = "partial_ingestion"
+                notes = "Partial sections extracted and original PDF missing."
+            else:
+                status = "metadata_only"
+                notes = "Metadata row present without completed extractions or accessible source."
 
         rec = {
             "paper_hash": ph,
@@ -302,20 +371,32 @@ class ProvenanceReconciler:
                         f"Registered PDF hash {actual} mismatches Neo4j paper_hash {h}."
                     )
             elif repair_neo4j_only:
-                # Try strict hash verification against basename candidates in search roots
-                base = Path(pname).name if pname else ""
-                for cand_path in candidate_index.get(base, [])[:5]:
-                    actual = compute_pdf_hash16(cand_path)
-                    if actual == h:
-                        verified_path = str(cand_path)
-                        verified_prefix = actual
-                        status = "source_verified"
-                        notes = (
-                            f"neo4j_only record repaired via exact SHA-256 match at {cand_path} "
-                            "(without full-paper reprocessing)."
-                        )
-                        stats["repaired_by_exact_hash"] += 1
-                        break
+                # 1. Instant O(1) lookup in persistent SHA-256 pdf_inventory
+                inv_path = self.store.lookup_pdf_by_hash(h)
+                if inv_path and os.path.isfile(inv_path):
+                    verified_path = inv_path
+                    verified_prefix = h
+                    status = "source_verified"
+                    notes = (
+                        f"neo4j_only record repaired via persistent SHA-256 pdf_inventory at {inv_path} "
+                        "(without full-paper reprocessing)."
+                    )
+                    stats["repaired_by_exact_hash"] += 1
+                else:
+                    # 2. Fallback: strict hash verification against basename candidates
+                    base = Path(pname).name if pname else ""
+                    for cand_path in candidate_index.get(base, [])[:5]:
+                        actual = compute_pdf_hash16(cand_path)
+                        if actual == h:
+                            verified_path = str(cand_path)
+                            verified_prefix = actual
+                            status = "source_verified"
+                            notes = (
+                                f"neo4j_only record repaired via exact SHA-256 match at {cand_path} "
+                                "(without full-paper reprocessing)."
+                            )
+                            stats["repaired_by_exact_hash"] += 1
+                            break
             if in_ocr and status == "neo4j_only":
                 status = "source_available"
                 notes = "Absent from papers table, but verbatim OCR passages exist in ocr_cache."

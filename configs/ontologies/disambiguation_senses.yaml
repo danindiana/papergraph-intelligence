@@ -1,0 +1,643 @@
+version: 1.0.0
+senses:
+- term: Diffusion
+  canonical_key: drift diffusion decision model
+  preferred_name: Drift-Diffusion Decision Model
+  aliases:
+  - Drift-Diffusion Model
+  - Drift-Diffusion Model (DDM)
+  - DDM
+  - Ratcliff Diffusion Model
+  acronym_expansions:
+  - 'DDM: Drift-Diffusion Model'
+  discipline: cognitive_neuroscience
+  definition: Sequential-sampling stochastic evidence-accumulation model of two-alternative forced-choice
+    decision-making and reaction time distributions.
+  mechanism_summary: Continuous noisy evidence x(t) drifts at rate v with diffusion noise s until hitting
+    upper/lower decision boundaries a or 0.
+  inputs_outputs: 'Inputs: stimulus drift rate v, noise s, starting bias z, boundary separation a -> Outputs:
+    choice probability and RT distribution.'
+  governing_assumptions: Constant or piecewise-constant drift rate; stationary Gaussian noise; absorbing
+    decision boundaries.
+  related_terms:
+  - reaction time
+  - two-alternative forced choice
+  - evidence accumulation
+  - decision boundary
+  - ratcliff
+  - sequential sampling
+  - cognitive
+  - neuroscience
+  disambiguation_clues:
+  - drift rate
+  - reaction time
+  - decision boundary
+  - forced choice
+  - ratcliff
+  - accumulator
+  - ddm
+  - perceptual decision
+- term: Diffusion
+  canonical_key: generative diffusion model
+  preferred_name: Generative Diffusion Model
+  aliases:
+  - Denoising Diffusion Probabilistic Model
+  - DDPM
+  - Score-Based Generative Model
+  - Diffusion Model
+  acronym_expansions:
+  - 'DDPM: Denoising Diffusion Probabilistic Model'
+  discipline: machine_learning
+  definition: Deep generative model that learns to reverse a progressive Gaussian noising Markov chain
+    or SDE via score estimation or denoising.
+  mechanism_summary: Forward process corrupts data x_0 -> x_T with Gaussian noise; neural network predicts
+    noise/score to reverse x_T -> x_0.
+  inputs_outputs: 'Inputs: isotropic Gaussian noise x_T, optional conditioning c -> Outputs: synthetic
+    sample x_0 from learned data distribution.'
+  governing_assumptions: Smooth data manifold score estimable by neural network; small discretization
+    steps in reverse SDE/Markov chain.
+  related_terms:
+  - denoising
+  - score matching
+  - ddpm
+  - reverse sde
+  - noise schedule
+  - latent diffusion
+  - image generation
+  - unet
+  disambiguation_clues:
+  - denoising
+  - ddpm
+  - score matching
+  - generative
+  - reverse process
+  - noise prediction
+  - fid
+  - sampling steps
+  - unet
+- term: Diffusion
+  canonical_key: physical diffusion
+  preferred_name: Physical Diffusion (Fickian Transport)
+  aliases:
+  - Fickian Diffusion
+  - Molecular Diffusion
+  - Thermal Diffusion
+  acronym_expansions: []
+  discipline: statistical_physics
+  definition: Macroscopic transport of mass, particles, or heat down a concentration or temperature gradient
+    governed by Fick's laws / the heat equation.
+  mechanism_summary: Flux J = -D grad(c); concentration evolves via dc/dt = D laplacian(c).
+  inputs_outputs: 'Inputs: initial spatial concentration field c(x,0), diffusivity D -> Outputs: spatiotemporal
+    density c(x,t).'
+  governing_assumptions: Continuum limit; local equilibrium; linear flux-gradient response (Fick's law).
+  related_terms:
+  - fick
+  - concentration gradient
+  - diffusivity
+  - heat equation
+  - mass transport
+  - particle flux
+  disambiguation_clues:
+  - fick
+  - concentration
+  - diffusivity
+  - flux
+  - molecular
+  - thermal
+  - transport
+- term: Diffusion
+  canonical_key: stochastic diffusion process
+  preferred_name: Stochastic Diffusion Process (Ito / Fokker-Planck)
+  aliases:
+  - Ito Diffusion
+  - Diffusion Process
+  - Fokker-Planck Diffusion
+  acronym_expansions:
+  - 'SDE: Stochastic Differential Equation'
+  discipline: mathematics_and_probability
+  definition: Continuous-time Markov process with continuous sample paths solving an Ito SDE dX_t = mu(X_t,t)dt
+    + sigma(X_t,t)dW_t.
+  mechanism_summary: Infinitesimal generator L combines first-order drift and second-order diffusion tensor;
+    transition density solves Fokker-Planck PDE.
+  inputs_outputs: 'Inputs: drift mu, diffusion coefficient sigma, initial measure -> Outputs: path measure
+    / transition semigroup.'
+  governing_assumptions: Lipschitz and linear-growth regularity conditions for strong SDE solutions; Brownian
+    filtration.
+  related_terms:
+  - ito
+  - sde
+  - brownian motion
+  - wiener process
+  - fokker-planck
+  - markov
+  - generator
+  - martingale
+  disambiguation_clues:
+  - ito
+  - wiener
+  - fokker-planck
+  - kolmogorov
+  - semigroup
+  - brownian
+  - stochastic differential
+- term: Consolidation
+  canonical_key: biological memory consolidation
+  preferred_name: Biological Memory Consolidation
+  aliases:
+  - Memory Consolidation
+  - Systems Memory Consolidation
+  - Synaptic Consolidation
+  acronym_expansions: []
+  discipline: cognitive_neuroscience
+  definition: Neurobiological process stabilizing labile short-term memories into durable long-term representations
+    via synaptic plasticity and hippocampal-neocortical reorganization.
+  mechanism_summary: Synaptic protein synthesis and sleep-associated sharp-wave ripple reactivation transfer
+    traces from hippocampus to neocortex.
+  inputs_outputs: 'Inputs: newly encoded hippocampal traces -> Outputs: stabilized, integrated neocortical
+    long-term memory.'
+  governing_assumptions: Plasticity windows, sleep/quiescent reactivation periods, complementary learning
+    systems.
+  related_terms:
+  - hippocampus
+  - neocortex
+  - sleep
+  - synaptic plasticity
+  - ltp
+  - engram
+  - reactivation
+  - systems consolidation
+  disambiguation_clues:
+  - hippocamp
+  - neocort
+  - synap
+  - sleep
+  - engram
+  - ltp
+  - neuroscien
+  - biological
+  - memory trace
+- term: Consolidation
+  canonical_key: inference serving consolidation
+  preferred_name: Inference-Serving Consolidation
+  aliases:
+  - Serving Consolidation
+  - GPU Workload Consolidation
+  - Model Serving Consolidation
+  acronym_expansions: []
+  discipline: systems_and_storage
+  definition: Systems scheduling technique that co-locates, packs, or multiplexes LLM/ML inference workloads
+    onto fewer accelerators to increase GPU utilization and reduce cost.
+  mechanism_summary: Monitors request arrival rates and KV-cache/memory footprint to pack multiple models
+    or replicas onto shared GPUs while meeting SLOs.
+  inputs_outputs: 'Inputs: inference request streams, latency SLOs, GPU memory budgets -> Outputs: consolidated
+    placement and batching schedule.'
+  governing_assumptions: Predictable latency/memory interference models; acceptable tail-latency isolation
+    under co-location.
+  related_terms:
+  - gpu
+  - kv-cache
+  - slo
+  - batching
+  - serving
+  - utilization
+  - autoscaling
+  - replica
+  - throughput
+  disambiguation_clues:
+  - serving
+  - gpu
+  - slo
+  - throughput
+  - latency
+  - replica
+  - workload
+  - cluster
+  - batching
+  - inference engine
+- term: Consolidation
+  canonical_key: database consolidation
+  preferred_name: Database Consolidation
+  aliases:
+  - Storage Consolidation
+  - DB Consolidation
+  - Multi-Tenant Database Consolidation
+  acronym_expansions: []
+  discipline: systems_and_storage
+  definition: Aggregation of multiple database instances, schemas, or storage tables onto shared hardware
+    or unified storage tiers to minimize administrative and hardware overhead.
+  mechanism_summary: Multi-tenant placement, compaction, and resource governance across shared database
+    servers.
+  inputs_outputs: 'Inputs: database workloads, IOPS/storage footprints -> Outputs: consolidated multi-tenant
+    deployment.'
+  governing_assumptions: Tenant isolation policies and workload complementarity.
+  related_terms:
+  - database
+  - sql
+  - multi-tenant
+  - compaction
+  - storage
+  - iops
+  - schema
+  disambiguation_clues:
+  - database
+  - multi-tenant
+  - table
+  - schema
+  - iops
+  - sql
+  - compaction
+- term: Consolidation
+  canonical_key: financial consolidation
+  preferred_name: Financial Consolidation
+  aliases:
+  - Accounting Consolidation
+  - Corporate Consolidation
+  acronym_expansions: []
+  discipline: finance_and_economics
+  definition: Combining financial statements of a parent entity and its subsidiaries into a single unified
+    economic reporting statement.
+  mechanism_summary: Aggregates assets, liabilities, revenues, and eliminates intercompany transactions.
+  inputs_outputs: 'Inputs: subsidiary ledgers -> Outputs: consolidated financial statement.'
+  governing_assumptions: Controlling financial interest and consistent accounting standards (GAAP/IFRS).
+  related_terms:
+  - subsidiary
+  - balance sheet
+  - accounting
+  - ifrs
+  - gaap
+  - intercompany
+  disambiguation_clues:
+  - financial
+  - accounting
+  - subsidiary
+  - balance sheet
+  - ifrs
+  - gaap
+  - merger
+- term: Replay
+  canonical_key: biological memory replay
+  preferred_name: Biological Neural / Hippocampal Replay
+  aliases:
+  - Hippocampal Replay
+  - Neural Replay
+  - Sleep Replay
+  acronym_expansions:
+  - 'SWR: Sharp-Wave Ripple'
+  discipline: cognitive_neuroscience
+  definition: Time-compressed reactivation of sequential neural firing patterns during sleep or quiet
+    wakefulness supporting memory consolidation and planning.
+  mechanism_summary: Place-cell firing sequences recur during hippocampal sharp-wave ripples (150-250
+    Hz) in forward or reverse order.
+  inputs_outputs: 'Inputs: prior behavioral firing trajectories -> Outputs: time-compressed cortical-hippocampal
+    sequence reactivation.'
+  governing_assumptions: Recurrent CA3 attractor dynamics and neuromodulatory state transitions during
+    rest/sleep.
+  related_terms:
+  - hippocampus
+  - place cell
+  - sharp-wave ripple
+  - sleep
+  - consolidation
+  - reactivation
+  - theta
+  disambiguation_clues:
+  - hippocamp
+  - place cell
+  - ripple
+  - sleep
+  - reactivation
+  - neuro
+  - cortex
+  - biological
+- term: Replay
+  canonical_key: experience replay
+  preferred_name: Experience Replay (Reinforcement & Continual Learning)
+  aliases:
+  - Prioritized Experience Replay
+  - Selective Sample Replay
+  - Selective Sample Replay (SSR)
+  - Generative Replay
+  - Replay Buffer
+  acronym_expansions:
+  - 'PER: Prioritized Experience Replay'
+  - 'SSR: Selective Sample Replay'
+  discipline: machine_learning
+  definition: Machine learning technique storing past transitions or exemplars in a buffer and resampling
+    them during gradient updates to break correlation and mitigate catastrophic forgetting.
+  mechanism_summary: Stores tuples (s, a, r, s') or past task samples in buffer D; samples minibatches
+    uniformly or by TD-error priority.
+  inputs_outputs: 'Inputs: online experience stream, buffer capacity -> Outputs: decorrelated training
+    minibatches.'
+  governing_assumptions: Off-policy validity (or importance-sampling correction); stationary transition
+    dynamics.
+  related_terms:
+  - replay buffer
+  - catastrophic forgetting
+  - dqn
+  - off-policy
+  - continual learning
+  - td-error
+  - sample replay
+  disambiguation_clues:
+  - buffer
+  - forgetting
+  - dqn
+  - off-policy
+  - continual
+  - reinforcement
+  - sample replay
+  - minibatch
+  - td-error
+- term: Replay
+  canonical_key: security replay attack
+  preferred_name: Cryptographic / OAuth Token-Replay Attack & Anti-Replay Protection
+  aliases:
+  - Replay Attack
+  - Token-Replay Attack
+  - OAuth Replay Attack
+  - Anti-Replay Protection
+  - Routing Replay
+  acronym_expansions: []
+  discipline: security_and_cryptography
+  definition: Network security attack where an adversary intercepts and retransmits valid authentication
+    tokens, packets, or signed messages to impersonate a legitimate party, mitigated via nonces, timestamps,
+    or sequence windows.
+  mechanism_summary: Attacker captures valid credential/packet m and replays m; defender checks monotonic
+    sequence number or single-use nonce store.
+  inputs_outputs: 'Inputs: intercepted protocol message/token -> Outputs: unauthorized acceptance unless
+    blocked by freshness check.'
+  governing_assumptions: Synchronized clocks, unique nonces, or stateful replay-window tracking at verifier.
+  related_terms:
+  - nonce
+  - oauth
+  - token
+  - anti-replay
+  - authentication
+  - adversary
+  - mitm
+  - tls
+  - packet
+  disambiguation_clues:
+  - nonce
+  - oauth
+  - token
+  - attack
+  - anti-replay
+  - adversary
+  - authentication
+  - security
+  - tls
+  - packet
+  - credential
+- term: LBA
+  canonical_key: linear ballistic accumulator
+  preferred_name: Linear Ballistic Accumulator (LBA)
+  aliases:
+  - Linear Ballistic Accumulator
+  - LBA Model
+  acronym_expansions:
+  - 'LBA: Linear Ballistic Accumulator'
+  discipline: cognitive_neuroscience
+  definition: Evidence-accumulation model of multi-alternative decision-making with independent linear
+    noiseless accumulators whose drift rates and starting points vary across trials.
+  mechanism_summary: Each choice accumulator i rises linearly from U(0, A) at drift d_i ~ N(v_i, s) until
+    reaching threshold b; first accumulator wins.
+  inputs_outputs: 'Inputs: drift means v_i, start-point upper bound A, threshold b, non-decision time
+    t0 -> Outputs: closed-form choice RT density.'
+  governing_assumptions: No within-trial diffusion noise; independent race among response accumulators.
+  related_terms:
+  - evidence accumulation
+  - reaction time
+  - decision
+  - accumulator
+  - brown and heathcote
+  - cognitive
+  - choice
+  disambiguation_clues:
+  - ballistic
+  - accumulator
+  - reaction time
+  - decision
+  - drift
+  - threshold
+  - cognitive
+  - brown
+  - heathcote
+- term: LBA
+  canonical_key: logical block addressing
+  preferred_name: Logical Block Addressing (LBA)
+  aliases:
+  - Logical Block Addressing
+  - LBA Indirection
+  - LBA Space
+  acronym_expansions:
+  - 'LBA: Logical Block Addressing'
+  - 'L2P: Logical-to-Physical Mapping'
+  discipline: systems_and_storage
+  definition: Linear block-index addressing scheme used by host operating systems and storage controllers
+    (SSD/NVMe/HDD) to map logical block indices to physical media pages via an FTL/L2P table.
+  mechanism_summary: Host issues read/write(LBA, count); flash translation layer resolves LBA -> physical
+    page address via L2P indirection.
+  inputs_outputs: 'Inputs: logical block address integer -> Outputs: physical flash/disk sector location.'
+  governing_assumptions: Fixed logical block granularity (e.g., 512B/4KB); FTL indirection consistency.
+  related_terms:
+  - ssd
+  - nvme
+  - ftl
+  - l2p
+  - zns
+  - indirection
+  - sector
+  - block
+  - storage
+  - flash
+  disambiguation_clues:
+  - block
+  - address
+  - ssd
+  - nvme
+  - ftl
+  - l2p
+  - zns
+  - indirection
+  - flash
+  - disk
+  - sector
+  - storage
+- term: LBA
+  canonical_key: lattice based authentication cryptography
+  preferred_name: Lattice-Based Cryptography / Authentication (LBA)
+  aliases:
+  - Lattice-Based Authentication
+  - Lattice-Based Cryptography
+  acronym_expansions:
+  - 'LBA: Lattice-Based Authentication'
+  discipline: security_and_cryptography
+  definition: Post-quantum cryptographic primitives and authentication protocols whose security reduces
+    to hard lattice problems such as LWE, RLWE, or SIS.
+  mechanism_summary: Constructs challenge-response or key-exchange protocols over noisy linear relations
+    modulo q.
+  inputs_outputs: 'Inputs: public lattice matrix A, secret short vector s, error e -> Outputs: authenticated
+    transcript / post-quantum key.'
+  governing_assumptions: Worst-case hardness of SVP/LWE/SIS against quantum adversaries.
+  related_terms:
+  - lattice
+  - lwe
+  - rlwe
+  - post-quantum
+  - cryptography
+  - authentication
+  - sis
+  disambiguation_clues:
+  - lattice
+  - lwe
+  - rlwe
+  - post-quantum
+  - cryptograph
+  - sis
+  - authentication
+  - key exchange
+- term: BNN
+  canonical_key: binarized neural network
+  preferred_name: Binarized Neural Network (BNN)
+  aliases:
+  - Binarized Neural Network
+  - Binarized Neural Network (BNN)
+  - Binarized Neural Networks
+  - Binary Neural Network
+  - Binary Neural Networks
+  acronym_expansions:
+  - 'BNN: Binarized Neural Network'
+  discipline: machine_learning
+  definition: Quantized deep neural network constraining weights and/or activations to binary values {-1,
+    +1}, enabling XNOR-popcount arithmetic and trained via Straight-Through Estimators (STE).
+  mechanism_summary: Sign quantization maps real parameters/activations to {-1, +1}; matrix multiply reduces
+    to bitwise XNOR + bitcount; STE approximates gradient.
+  inputs_outputs: 'Inputs: input features, latent real weights -> Outputs: low-bitwidth inference predictions.'
+  governing_assumptions: Latent full-precision accumulator weights during training; bounded gradient mismatch
+    from STE.
+  related_terms:
+  - binary weight
+  - xnor
+  - popcount
+  - quantization
+  - straight-through estimator
+  - 1-bit
+  - sign function
+  disambiguation_clues:
+  - binarized
+  - binary neural
+  - xnor
+  - popcount
+  - quantiz
+  - 1-bit
+  - straight-through
+  - ste
+  - weights
+- term: BNN
+  canonical_key: bayesian neural network
+  preferred_name: Bayesian Neural Network (BNN)
+  aliases:
+  - Bayesian Neural Network
+  - Bayesian Neural Network (BNN)
+  - Bayesian Neural Networks
+  acronym_expansions:
+  - 'BNN: Bayesian Neural Network'
+  discipline: machine_learning
+  definition: Probabilistic neural network placing a prior distribution over weights and inferring a posterior
+    distribution for epistemic uncertainty quantification.
+  mechanism_summary: Computes or approximates p(w|D) via variational inference, Laplace approximation,
+    or MCMC and marginalizes predictions over weight samples.
+  inputs_outputs: 'Inputs: prior p(w), data D, query x -> Outputs: predictive distribution p(y|x,D) with
+    epistemic uncertainty.'
+  governing_assumptions: Specified weight prior; tractable posterior approximation (VI/MCMC/Laplace).
+  related_terms:
+  - bayesian
+  - posterior
+  - prior
+  - variational
+  - uncertainty
+  - elbo
+  - mcmc
+  - laplace
+  disambiguation_clues:
+  - bayesian
+  - posterior
+  - prior
+  - uncertainty
+  - variational
+  - elbo
+  - mcmc
+  - kl divergence
+- term: Softmax
+  canonical_key: softmax distribution
+  preferred_name: Softmax Distribution / Normalization
+  aliases:
+  - Softmax
+  - Softmax Distribution
+  - Softmax Function
+  - Gibbs Softmax
+  - Boltzmann-Gibbs Softmax
+  - Normalized Exponential
+  acronym_expansions: []
+  discipline: machine_learning
+  definition: 'Exponential-family normalization mapping a real-valued score/logit vector z and positive
+    temperature T onto the probability simplex: p_i = exp(z_i/T) / sum_j exp(z_j/T).'
+  mechanism_summary: Exponentiates temperature-scaled scores and divides by partition sum Z = sum_j exp(z_j/T).
+  inputs_outputs: 'Inputs: real vector z in R^n, temperature T > 0 -> Outputs: categorical probability
+    vector p in Delta^(n-1).'
+  governing_assumptions: Finite normalization constant; positive temperature T > 0; fixed alternative
+    utilities (independence of irrelevant alternatives).
+  related_terms:
+  - logit
+  - temperature
+  - cross-entropy
+  - categorical
+  - simplex
+  - partition function
+  - attention
+  - boltzmann
+  disambiguation_clues:
+  - softmax
+  - logit
+  - temperature
+  - attention
+  - cross-entropy
+  - categorical
+  - simplex
+- term: Boltzmann
+  canonical_key: boltzmann distribution
+  preferred_name: Boltzmann (Gibbs) Distribution
+  aliases:
+  - Boltzmann Distribution
+  - Gibbs Distribution
+  - Canonical Ensemble Distribution
+  - Boltzmann-Gibbs Distribution
+  acronym_expansions: []
+  discipline: statistical_physics
+  definition: 'Equilibrium probability distribution over microstates with energies E_i at temperature
+    T_phys: P_i = exp(-E_i / (k_B T_phys)) / sum_j exp(-E_j / (k_B T_phys)).'
+  mechanism_summary: Assigns probability proportional to Boltzmann factor exp(-beta * E_i) normalized
+    by canonical partition function Z(beta).
+  inputs_outputs: 'Inputs: state energies E_i, temperature T_phys > 0, Boltzmann constant k_B > 0 -> Outputs:
+    equilibrium state probabilities P_i.'
+  governing_assumptions: Thermal equilibrium with heat bath; finite canonical partition function Z; positive
+    absolute temperature.
+  related_terms:
+  - energy
+  - partition function
+  - gibbs
+  - canonical ensemble
+  - temperature
+  - entropy
+  - free energy
+  - softmax
+  disambiguation_clues:
+  - boltzmann
+  - gibbs
+  - energy
+  - partition function
+  - hamiltonian
+  - equilibrium
+  - thermodynamic
+  - canonical ensemble

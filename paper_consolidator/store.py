@@ -9,10 +9,14 @@ from the live `papers.db` ingestion store so paper ingestion is never blocked.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import json
+import re
 import sqlite3
+import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -302,20 +306,129 @@ CREATE TABLE IF NOT EXISTS activity_log (
     details_json            TEXT NOT NULL DEFAULT '{}'
 );
 
+CREATE TABLE IF NOT EXISTS pdf_inventory (
+    paper_hash              TEXT PRIMARY KEY,
+    pdf_path                TEXT NOT NULL,
+    file_size               INTEGER NOT NULL DEFAULT 0,
+    mtime                   REAL NOT NULL DEFAULT 0.0,
+    indexed_at              TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS sync_watermarks (
+    key                     TEXT PRIMARY KEY,
+    value                   TEXT NOT NULL DEFAULT '',
+    updated_at              TEXT NOT NULL DEFAULT ''
+);
+
 CREATE INDEX IF NOT EXISTS idx_cc_norm_key        ON canonical_concepts(normalized_key);
+CREATE INDEX IF NOT EXISTS idx_cc_updated         ON canonical_concepts(updated_at);
 CREATE INDEX IF NOT EXISTS idx_senses_norm_term   ON concept_senses(normalized_term);
 CREATE INDEX IF NOT EXISTS idx_assign_source      ON concept_assignments(source_concept_name);
 CREATE INDEX IF NOT EXISTS idx_assign_norm_source ON concept_assignments(normalized_source_name);
 CREATE INDEX IF NOT EXISTS idx_assign_canonical   ON concept_assignments(canonical_id);
+CREATE INDEX IF NOT EXISTS idx_assign_updated     ON concept_assignments(updated_at);
 CREATE INDEX IF NOT EXISTS idx_mech_canonical     ON formal_mechanisms(canonical_concept_id);
+CREATE INDEX IF NOT EXISTS idx_mech_updated       ON formal_mechanisms(updated_at);
 CREATE INDEX IF NOT EXISTS idx_rel_type           ON scientific_relationships(rel_type);
 CREATE INDEX IF NOT EXISTS idx_rel_src            ON scientific_relationships(source_type, source_id);
 CREATE INDEX IF NOT EXISTS idx_rel_tgt            ON scientific_relationships(target_type, target_id);
+CREATE INDEX IF NOT EXISTS idx_rel_updated        ON scientific_relationships(updated_at);
 CREATE INDEX IF NOT EXISTS idx_epist_paper        ON epistemic_classifications(paper_hash);
 CREATE INDEX IF NOT EXISTS idx_epist_name         ON epistemic_classifications(entity_name);
 CREATE INDEX IF NOT EXISTS idx_prov_status        ON provenance_records(verification_status);
 CREATE INDEX IF NOT EXISTS idx_ckpt_status        ON paper_checkpoints(status);
+CREATE INDEX IF NOT EXISTS idx_pdf_inv_path       ON pdf_inventory(pdf_path);
 """
+
+_FTS_SCHEMA_SQL = """
+CREATE VIRTUAL TABLE IF NOT EXISTS canonical_concepts_fts USING fts5(
+    preferred_name,
+    normalized_key,
+    aliases_json,
+    acronym_expansions_json,
+    definition,
+    content='canonical_concepts',
+    content_rowid='rowid'
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_cc_fts_ai AFTER INSERT ON canonical_concepts BEGIN
+    INSERT INTO canonical_concepts_fts(rowid, preferred_name, normalized_key, aliases_json, acronym_expansions_json, definition)
+    VALUES (new.rowid, new.preferred_name, new.normalized_key, new.aliases_json, new.acronym_expansions_json, new.definition);
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_cc_fts_ad AFTER DELETE ON canonical_concepts BEGIN
+    INSERT INTO canonical_concepts_fts(canonical_concepts_fts, rowid, preferred_name, normalized_key, aliases_json, acronym_expansions_json, definition)
+    VALUES ('delete', old.rowid, old.preferred_name, old.normalized_key, old.aliases_json, old.acronym_expansions_json, old.definition);
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_cc_fts_au AFTER UPDATE ON canonical_concepts BEGIN
+    INSERT INTO canonical_concepts_fts(canonical_concepts_fts, rowid, preferred_name, normalized_key, aliases_json, acronym_expansions_json, definition)
+    VALUES ('delete', old.rowid, old.preferred_name, old.normalized_key, old.aliases_json, old.acronym_expansions_json, old.definition);
+    INSERT INTO canonical_concepts_fts(rowid, preferred_name, normalized_key, aliases_json, acronym_expansions_json, definition)
+    VALUES (new.rowid, new.preferred_name, new.normalized_key, new.aliases_json, new.acronym_expansions_json, new.definition);
+END;
+
+CREATE VIRTUAL TABLE IF NOT EXISTS formal_mechanisms_fts USING fts5(
+    name,
+    aliases_json,
+    description,
+    applicable_domains_json,
+    equations_json,
+    computational_ops_json,
+    invariants_json,
+    content='formal_mechanisms',
+    content_rowid='rowid'
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_mech_fts_ai AFTER INSERT ON formal_mechanisms BEGIN
+    INSERT INTO formal_mechanisms_fts(rowid, name, aliases_json, description, applicable_domains_json, equations_json, computational_ops_json, invariants_json)
+    VALUES (new.rowid, new.name, new.aliases_json, new.description, new.applicable_domains_json, new.equations_json, new.computational_ops_json, new.invariants_json);
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_mech_fts_ad AFTER DELETE ON formal_mechanisms BEGIN
+    INSERT INTO formal_mechanisms_fts(formal_mechanisms_fts, rowid, name, aliases_json, description, applicable_domains_json, equations_json, computational_ops_json, invariants_json)
+    VALUES ('delete', old.rowid, old.name, old.aliases_json, old.description, old.applicable_domains_json, old.equations_json, old.computational_ops_json, old.invariants_json);
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_mech_fts_au AFTER UPDATE ON formal_mechanisms BEGIN
+    INSERT INTO formal_mechanisms_fts(formal_mechanisms_fts, rowid, name, aliases_json, description, applicable_domains_json, equations_json, computational_ops_json, invariants_json)
+    VALUES ('delete', old.rowid, old.name, old.aliases_json, old.description, old.applicable_domains_json, old.equations_json, old.computational_ops_json, old.invariants_json);
+    INSERT INTO formal_mechanisms_fts(rowid, name, aliases_json, description, applicable_domains_json, equations_json, computational_ops_json, invariants_json)
+    VALUES (new.rowid, new.name, new.aliases_json, new.description, new.applicable_domains_json, new.equations_json, new.computational_ops_json, new.invariants_json);
+END;
+"""
+
+
+def _fts_query(raw: str) -> str:
+    """Build a safe FTS5 MATCH query from arbitrary user/concept text."""
+    tokens = [
+        t for t in re.findall(r"[A-Za-z0-9]+", (raw or "").lower()) if len(t) >= 2
+    ]
+    if not tokens:
+        return ""
+    return " OR ".join(f'"{t}"*' for t in tokens[:8])
+
+
+class _TxConnProxy:
+    """Wraps an active transaction connection so inner commit()/close() become no-ops."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self._conn = conn
+
+    def execute(self, *args: Any, **kwargs: Any) -> sqlite3.Cursor:
+        return self._conn.execute(*args, **kwargs)
+
+    def executemany(self, *args: Any, **kwargs: Any) -> sqlite3.Cursor:
+        return self._conn.executemany(*args, **kwargs)
+
+    def executescript(self, *args: Any, **kwargs: Any) -> sqlite3.Cursor:
+        return self._conn.executescript(*args, **kwargs)
+
+    def commit(self) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
 
 
 def now_iso() -> str:
@@ -361,18 +474,24 @@ def _merge_unique_list(
 
 
 class ConsolidationStore:
-    """Thread-safe SQLite WAL store for consolidated layers G_2, G_3, G_4."""
+    """Thread-safe SQLite WAL store for consolidated layers G_2, G_3, G_4.
+
+    Supports batched write transactions via `with store.transaction():` so
+    multi-entity consolidation commits once per paper/batch rather than once
+    per row, plus FTS5 indexes for sub-millisecond concept and mechanism lookup.
+    """
 
     def __init__(self, db_path: Path, *, read_only: bool = False) -> None:
         self.db_path = Path(db_path)
         self.read_only = read_only
+        self._local = threading.local()
         if not read_only:
             self.ensure_schema()
 
     def available(self) -> bool:
         return self.db_path.exists() and self.db_path.is_file()
 
-    def _connect(self) -> sqlite3.Connection:
+    def _raw_connect(self) -> sqlite3.Connection:
         if self.read_only:
             uri = f"file:{self.db_path}?mode=ro"
             conn = sqlite3.connect(uri, uri=True, timeout=5.0)
@@ -386,13 +505,58 @@ class ConsolidationStore:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA busy_timeout=30000")
+        conn.execute("PRAGMA cache_size=-32000")
+        conn.execute("PRAGMA temp_store=MEMORY")
         conn.execute("PRAGMA foreign_keys=ON")
         return conn
 
+    def _connect(self) -> sqlite3.Connection | _TxConnProxy:
+        active = getattr(self._local, "tx_conn", None)
+        if active is not None:
+            return _TxConnProxy(active)
+        return self._raw_connect()
+
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        """Batch all writes inside this block into one SQLite transaction."""
+        if self.read_only:
+            raise RuntimeError(
+                "Cannot open write transaction on read-only ConsolidationStore."
+            )
+        existing = getattr(self._local, "tx_conn", None)
+        if existing is not None:
+            # Nested transaction participates in outer transaction
+            yield existing
+            return
+        conn = self._raw_connect()
+        self._local.tx_conn = conn
+        try:
+            conn.execute("BEGIN")
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            self._local.tx_conn = None
+            conn.close()
+
     def ensure_schema(self) -> None:
-        conn = self._connect()
+        conn = self._raw_connect()
         try:
             conn.executescript(_SCHEMA_SQL)
+            # Check if FTS5 tables already exist before creating/rebuilding
+            fts_exists = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='canonical_concepts_fts'"
+            ).fetchone()
+            conn.executescript(_FTS_SCHEMA_SQL)
+            if not fts_exists:
+                conn.execute(
+                    "INSERT INTO canonical_concepts_fts(canonical_concepts_fts) VALUES('rebuild')"
+                )
+                conn.execute(
+                    "INSERT INTO formal_mechanisms_fts(formal_mechanisms_fts) VALUES('rebuild')"
+                )
             ts = now_iso()
             conn.execute(
                 """
@@ -403,6 +567,103 @@ class ConsolidationStore:
                 (SCHEMA_VERSION, ALGO_VERSION, ts),
             )
             conn.commit()
+        finally:
+            conn.close()
+
+    # ── Watermarks & Persistent PDF Inventory ────────────────────────────────
+
+    def get_watermark(self, key: str, default: str = "") -> str:
+        if not self.available():
+            return default
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT value FROM sync_watermarks WHERE key = ?", (key,)
+            ).fetchone()
+            return str(row["value"]) if row else default
+        except sqlite3.OperationalError:
+            return default
+        finally:
+            conn.close()
+
+    def set_watermark(self, key: str, value: str) -> None:
+        conn = self._connect()
+        try:
+            conn.execute(
+                """
+                INSERT INTO sync_watermarks (key, value, updated_at) VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+                """,
+                (key, value, now_iso()),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def upsert_pdf_inventory_batch(
+        self, items: list[tuple[str, str, int, float]]
+    ) -> int:
+        """Persist (paper_hash, pdf_path, file_size, mtime) entries in one transaction."""
+        if not items:
+            return 0
+        ts = now_iso()
+        conn = self._connect()
+        try:
+            conn.executemany(
+                """
+                INSERT INTO pdf_inventory (paper_hash, pdf_path, file_size, mtime, indexed_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(paper_hash) DO UPDATE SET
+                    pdf_path = excluded.pdf_path,
+                    file_size = excluded.file_size,
+                    mtime = excluded.mtime,
+                    indexed_at = excluded.indexed_at
+                """,
+                [(h, p, sz, mt, ts) for h, p, sz, mt in items],
+            )
+            conn.commit()
+            return len(items)
+        finally:
+            conn.close()
+
+    def get_indexed_pdf_paths(self) -> dict[str, tuple[int, float]]:
+        if not self.available():
+            return {}
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                "SELECT pdf_path, file_size, mtime FROM pdf_inventory"
+            ).fetchall()
+            return {
+                r["pdf_path"]: (int(r["file_size"]), float(r["mtime"])) for r in rows
+            }
+        except sqlite3.OperationalError:
+            return {}
+        finally:
+            conn.close()
+
+    def lookup_pdf_by_hash(self, paper_hash: str) -> str | None:
+        if not self.available() or not paper_hash:
+            return None
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT pdf_path FROM pdf_inventory WHERE paper_hash = ?", (paper_hash,)
+            ).fetchone()
+            return str(row["pdf_path"]) if row else None
+        except sqlite3.OperationalError:
+            return None
+        finally:
+            conn.close()
+
+    def get_pdf_inventory_count(self) -> int:
+        if not self.available():
+            return 0
+        conn = self._connect()
+        try:
+            return int(conn.execute("SELECT COUNT(*) FROM pdf_inventory").fetchone()[0])
+        except sqlite3.OperationalError:
+            return 0
         finally:
             conn.close()
 
@@ -906,9 +1167,34 @@ class ConsolidationStore:
         if not self.available() or not query.strip():
             return []
         q = query.strip().lower()
-        like_q = f"%{q}%"
         conn = self._connect()
         try:
+            # 1. Fast indexed FTS5 lookup first (sub-ms even at 100k+ concepts)
+            fts_q = _fts_query(q)
+            if fts_q:
+                try:
+                    rows = conn.execute(
+                        """
+                        SELECT c.* FROM canonical_concepts_fts f
+                        JOIN canonical_concepts c ON c.rowid = f.rowid
+                        WHERE canonical_concepts_fts MATCH ?
+                        ORDER BY
+                            CASE WHEN lower(c.preferred_name) = ? OR c.normalized_key = ? THEN 0
+                                 WHEN lower(c.preferred_name) LIKE ? THEN 1
+                                 ELSE 2 END,
+                            bm25(canonical_concepts_fts) ASC,
+                            c.supporting_papers_count DESC
+                        LIMIT ?
+                        """,
+                        (fts_q, q, q, f"{q}%", limit),
+                    ).fetchall()
+                    if rows:
+                        return [self._hydrate_canonical(r) for r in rows]
+                except sqlite3.OperationalError:
+                    pass
+
+            # 2. Fallback to bounded LIKE scan when FTS5 unavailable or very short tokens
+            like_q = f"%{q}%"
             rows = conn.execute(
                 """
                 SELECT * FROM canonical_concepts
@@ -1463,7 +1749,26 @@ class ConsolidationStore:
         ]
         conn = self._connect()
         try:
-            rows = conn.execute("SELECT * FROM formal_mechanisms").fetchall()
+            rows: list[sqlite3.Row] = []
+            fts_q = _fts_query(query)
+            if fts_q:
+                try:
+                    rows = conn.execute(
+                        """
+                        SELECT m.* FROM formal_mechanisms_fts f
+                        JOIN formal_mechanisms m ON m.rowid = f.rowid
+                        WHERE formal_mechanisms_fts MATCH ?
+                        ORDER BY bm25(formal_mechanisms_fts) ASC, m.fundamentality_score DESC
+                        LIMIT ?
+                        """,
+                        (fts_q, max(limit * 4, 40)),
+                    ).fetchall()
+                except sqlite3.OperationalError:
+                    rows = []
+            if not rows:
+                rows = conn.execute(
+                    "SELECT * FROM formal_mechanisms ORDER BY fundamentality_score DESC LIMIT 200"
+                ).fetchall()
             scored: list[tuple[float, dict[str, Any]]] = []
             ql = (query or "").strip().lower()
             for r in rows:

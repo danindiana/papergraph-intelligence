@@ -22,6 +22,7 @@ from paper_consolidator.math_norm import (
     normalize_math_expression,
     verify_symbolic_mapping,
 )
+from paper_consolidator.ontology_loader import load_yaml_list
 from paper_consolidator.store import ConsolidationStore, stable_id
 
 # Section 11: Extensible seed library of 25 mathematical & computational primitives
@@ -336,9 +337,12 @@ class MechanismEngine:
         self.config = config or ConsolidatorConfig()
 
     def seed_primitives(self) -> int:
-        for p in SEED_SCIENTIFIC_PRIMITIVES:
+        primitives_data = load_yaml_list(
+            "primitives.yaml", "primitives", SEED_SCIENTIFIC_PRIMITIVES
+        )
+        for p in primitives_data:
             self.store.upsert_primitive(p)
-        return len(SEED_SCIENTIFIC_PRIMITIVES)
+        return len(primitives_data)
 
     def seed_representative_mechanisms(self) -> dict[str, Any]:
         """Seed representative formal mechanisms covering Section 21 vertical slice cases,

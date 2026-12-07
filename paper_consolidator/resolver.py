@@ -31,6 +31,7 @@ from paper_consolidator.normalization import (
     normalize_concept_key,
     unicode_clean,
 )
+from paper_consolidator.ontology_loader import load_yaml_list
 from paper_consolidator.store import ConsolidationStore, stable_id
 
 logger = logging.getLogger("paper_consolidator.resolver")
@@ -928,15 +929,19 @@ class EntityResolver:
         self.config = config or ConsolidatorConfig()
 
     def seed_disambiguation_ontology(self) -> dict[str, int]:
-        """Idempotently seed canonical concepts and multi-sense disambiguation records."""
+        """Idempotently seed canonical concepts and multi-sense disambiguation records
+        from `configs/ontologies/disambiguation_senses.yaml` (with built-in fallback)."""
+        senses_data = load_yaml_list(
+            "disambiguation_senses.yaml", "senses", SEED_AMBIGUOUS_SENSES
+        )
         seeded_cc = 0
         seeded_senses = 0
         term_sense_counts: dict[str, int] = {}
-        for item in SEED_AMBIGUOUS_SENSES:
+        for item in senses_data:
             nt = item["term"].strip().lower()
             term_sense_counts[nt] = term_sense_counts.get(nt, 0) + 1
 
-        for item in SEED_AMBIGUOUS_SENSES:
+        for item in senses_data:
             nt = item["term"].strip().lower()
             is_amb = term_sense_counts.get(nt, 1) > 1
             cid = stable_id("cc", item["canonical_key"])
