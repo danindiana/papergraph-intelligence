@@ -14,6 +14,7 @@ from typing import Any
 
 from neo4j import GraphDatabase, Query, READ_ACCESS
 
+from paper_consolidator.normalization import is_lexical_noise
 from pgis.config import PGISConfig
 
 logger = logging.getLogger("pgis.graph_store")
@@ -198,18 +199,19 @@ class GraphStore:
         raw_lower = (query or "").strip().lower()
         results: list[dict[str, Any]] = []
 
-        # 1. Concepts (fulltext or fallback)
+        # 1. Concepts (fulltext or fallback) with lexical super-hub suppression
         if self._has_ft("pgis_concept_ft"):
             rows = self._run_read(
                 """
                 CALL db.index.fulltext.queryNodes('pgis_concept_ft', $q, {limit: $fetch})
                 YIELD node AS c, score
                 WHERE c.name IS NOT NULL AND size(trim(c.name)) >= 2
-                WITH c, score, COUNT { (c)<-[:DEFINES]-(:Paper) } AS paper_count
+                WITH c, score, COUNT { (c)<-[:DEFINES]-(:Paper) } AS paper_count,
+                     COUNT { (c)--() } AS total_degree
                 ORDER BY (CASE WHEN toLower(c.name) = $exact THEN score * 3.0 ELSE score END) DESC
-                LIMIT $limit
+                LIMIT $fetch
                 OPTIONAL MATCH (p:Paper)-[:DEFINES]->(c)
-                WITH c, score, paper_count, collect(DISTINCT {
+                WITH c, score, paper_count, total_degree, collect(DISTINCT {
                     paper_hash: p.paper_hash,
                     paper_name: p.name,
                     processed_at: p.processed_at
@@ -219,11 +221,20 @@ class GraphStore:
                        coalesce(c.definition, '') AS description,
                        score,
                        paper_count,
+                       total_degree,
                        sample_papers
                 """,
-                {"q": lq, "exact": raw_lower, "fetch": min(limit * 4, 80), "limit": limit},
+                {"q": lq, "exact": raw_lower, "fetch": min(limit * 4, 80)},
             )
-            results.extend(rows)
+            filtered_rows = []
+            for r in rows:
+                noisy, _ = is_lexical_noise(r.get("name", ""), degree=int(r.get("total_degree") or 0))
+                if noisy and r.get("name", "").strip().lower() != raw_lower:
+                    continue
+                filtered_rows.append(r)
+                if len(filtered_rows) >= limit:
+                    break
+            results.extend(filtered_rows)
         else:
             rows = self._run_read(
                 """
@@ -559,7 +570,7 @@ class GraphStore:
             )
 
         if "REFERS_TO" in allowed_rels:
-            out["related_concepts"] = self._run_read(
+            raw_rel = self._run_read(
                 """
                 MATCH (c:Concept {name: $name})-[r:REFERS_TO]-(other:Concept)
                 WHERE other.name IS NOT NULL
@@ -570,12 +581,16 @@ class GraphStore:
                        coalesce(other.definition, '') AS definition,
                        CASE WHEN startNode(r) = c THEN 'outgoing_REFERS_TO' ELSE 'incoming_REFERS_TO' END AS direction,
                        'inferred_lexical_link' AS edge_provenance,
+                       coalesce(r.algo_version, 'legacy_substring') AS lexical_algo_version,
                        COUNT { (other)<-[:DEFINES]-(:Paper) } AS paper_count
-                ORDER BY paper_count DESC
-                LIMIT $limit
+                ORDER BY (CASE WHEN lexical_algo_version = 'lexical_v2' THEN 1 ELSE 0 END) DESC, paper_count DESC
+                LIMIT $fetch
                 """,
-                {"name": cname, "hub_cap": hub_cap, "limit": limit},
+                {"name": cname, "hub_cap": hub_cap, "fetch": min(limit * 2, 60)},
             )
+            out["related_concepts"] = [
+                r for r in raw_rel if not is_lexical_noise(r.get("name", ""))[0]
+            ][:limit]
 
         if "IMPLEMENTS" in allowed_rels:
             out["implementing_algorithms"] = self._run_read(

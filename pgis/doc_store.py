@@ -378,19 +378,38 @@ class DocStore:
         page: int | None = None,
         section: str | None = None,
         max_chars: int = 4000,
+        repaired_pdf_path: str | None = None,
     ) -> dict[str, Any]:
         """Retrieve verbatim PDF/OCR passages and/or extracted markdown sections for a paper.
 
         Never accesses arbitrary filesystem paths: PDF reads are strictly limited
-        to the `pdf_path` registered in `papers.db` for the resolved `paper_hash`.
+        to the `pdf_path` registered in `papers.db` or a SHA-256 hash-verified
+        `repaired_pdf_path` from the provenance reconciler.
         """
         max_chars = max(300, min(16000, int(max_chars)))
         row = self.resolve_paper_record(paper_id)
         if row is None:
+            # Support hash-verified repaired PDF path even for neo4j_only records!
+            if repaired_pdf_path and not section:
+                pdf_passages = self._read_registered_pdf_passages(
+                    repaired_pdf_path, query=query, page=page, max_chars=max_chars
+                )
+                if pdf_passages:
+                    return {
+                        "found": True,
+                        "paper_hash": paper_id,
+                        "paper_name": Path(repaired_pdf_path).name,
+                        "title": None,
+                        "arxiv_id": None,
+                        "doi": None,
+                        "ingestion_status": "neo4j_only_source_repaired",
+                        "provenance_type": "verbatim_pdf_passage_repaired",
+                        "passages": pdf_passages,
+                    }
             return {
                 "found": False,
                 "paper_id": paper_id,
-                "error": "Paper not found in SQLite document store.",
+                "error": "Paper not found in SQLite document store and no hash-verified local PDF available.",
             }
 
         parsed = self._parse_paper_row(row)
@@ -448,8 +467,10 @@ class DocStore:
                 "passages": passages,
             }
 
-        # 3. Try safe read-only PDF text extraction from the DB-registered pdf_path
-        pdf_path_str = row["pdf_path"] or ""
+        # 3. Try safe read-only PDF text extraction from DB-registered or hash-verified repaired pdf_path
+        pdf_path_str = row["pdf_path"] or repaired_pdf_path or ""
+        if pdf_path_str and not Path(pdf_path_str).is_file() and repaired_pdf_path:
+            pdf_path_str = repaired_pdf_path
         if pdf_path_str:
             pdf_passages = self._read_registered_pdf_passages(
                 pdf_path_str, query=query, page=page, max_chars=max_chars

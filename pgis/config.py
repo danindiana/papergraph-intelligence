@@ -14,6 +14,7 @@ DEFAULT_NEO4J_URI = "bolt://localhost:7687"
 DEFAULT_NEO4J_USER = "neo4j"
 DEFAULT_NEO4J_PASSWORD = "password123"
 DEFAULT_DB_PATH = Path("/mnt/nvme_staging/paper_processor_data/papers.db")
+DEFAULT_CONSOLIDATION_DB_PATH = Path("/mnt/nvme_staging/paper_processor_data/consolidation.db")
 DEFAULT_TOKEN_PATH = Path.home() / ".config" / "paper_processor" / "pgis.token"
 DEFAULT_PID_PATH = Path.home() / ".config" / "paper_processor" / "pgis.pid"
 DEFAULT_LOG_PATH = Path.home() / ".config" / "paper_processor" / "pgis.log"
@@ -72,6 +73,7 @@ class PGISConfig:
     neo4j_user: str = DEFAULT_NEO4J_USER
     neo4j_password: str = DEFAULT_NEO4J_PASSWORD
     db_path: Path = DEFAULT_DB_PATH
+    consolidation_db_path: Path = DEFAULT_CONSOLIDATION_DB_PATH
     api_token: str = ""
     token_path: Path = DEFAULT_TOKEN_PATH
     ssl_certfile: str | None = None
@@ -93,6 +95,7 @@ class PGISConfig:
         port: int | None = None,
         token: str | None = None,
         db_path: str | Path | None = None,
+        consolidation_db_path: str | Path | None = None,
         neo4j_uri: str | None = None,
         ssl_certfile: str | None = None,
         ssl_keyfile: str | None = None,
@@ -105,6 +108,11 @@ class PGISConfig:
 
         env_db = os.environ.get("PAPER_PROCESSOR_DB", "")
         resolved_db = Path(db_path or env_db or DEFAULT_DB_PATH).expanduser()
+
+        env_cdb = os.environ.get("PAPER_CONSOLIDATOR_DB", "")
+        resolved_cdb = Path(
+            consolidation_db_path or env_cdb or DEFAULT_CONSOLIDATION_DB_PATH
+        ).expanduser()
 
         def _float_env(name: str, default: float) -> float:
             raw = os.environ.get(name, "").strip()
@@ -137,6 +145,7 @@ class PGISConfig:
             neo4j_user=os.environ.get("NEO4J_USER", DEFAULT_NEO4J_USER),
             neo4j_password=os.environ.get("NEO4J_PASSWORD", DEFAULT_NEO4J_PASSWORD),
             db_path=resolved_db,
+            consolidation_db_path=resolved_cdb,
             api_token=resolved_token,
             token_path=token_path,
             ssl_certfile=ssl_certfile or os.environ.get("PGIS_SSL_CERTFILE") or None,

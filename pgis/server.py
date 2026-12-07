@@ -39,6 +39,13 @@ class ContextRequest(BaseModel):
     include_code: bool = Field(default=False)
 
 
+class ConsolidationControlRequest(BaseModel):
+    paused: bool | None = None
+    rate_limit_per_min: float | None = Field(default=None, ge=1.0, le=600.0)
+    backfill_batch_size: int | None = Field(default=None, ge=1, le=500)
+    llm_enabled: bool | None = None
+
+
 def _extract_token(request: Request) -> str:
     auth = request.headers.get("authorization", "").strip()
     if auth.lower().startswith("bearer "):
@@ -235,6 +242,18 @@ def create_app(config: PGISConfig) -> FastAPI:
             args = {"question": req.query, "limit": req.limit}
         elif tool == "find_counterevidence":
             args = {"claim_or_topic": req.query, "limit": req.limit}
+        elif tool == "resolve_concept":
+            args = {"term": req.query}
+        elif tool == "search_mechanisms":
+            args = {"query": req.query, "limit": req.limit}
+        elif tool == "find_equivalences":
+            args = {"query": req.query, "limit": req.limit}
+        elif tool == "get_mechanism":
+            args = {"mechanism": req.query}
+        elif tool == "find_compositions":
+            args = {"goal": req.query, "limit": req.limit}
+        elif tool == "get_provenance":
+            args = {"identifier": req.query}
         else:
             tool = "build_context"
             args = {
@@ -267,6 +286,55 @@ def create_app(config: PGISConfig) -> FastAPI:
             )
         except Exception as exc:
             raise HTTPException(status_code=500, detail=str(exc))
+
+    @app.get("/api/consolidation/status")
+    async def api_consolidation_status(request: Request) -> dict[str, Any]:
+        """Return live consolidation coverage, provenance audit, and service status."""
+        _verify_auth(request, config)
+        snap = await anyio.to_thread.run_sync(lambda: retrieval.get_status_snapshot(force=True))
+        return {
+            "freshness": snap.get("freshness", {}),
+            "consolidation": snap.get("consolidation", {}),
+        }
+
+    @app.get("/api/consolidation/inspect")
+    async def api_consolidation_inspect(request: Request, limit: int = 20) -> dict[str, Any]:
+        """Inspect unresolved concept candidates, ambiguous senses, and candidate/verified equivalences."""
+        _verify_auth(request, config)
+        lim = max(1, min(100, int(limit)))
+        return await anyio.to_thread.run_sync(lambda: retrieval.consolidation.inspect_unresolved(limit=lim))
+
+    @app.post("/api/consolidation/control")
+    async def api_consolidation_control(
+        req: ConsolidationControlRequest, request: Request
+    ) -> dict[str, Any]:
+        """Localhost-only control plane for Paper Wizard TUI (pause/resume/rate/batch_size)."""
+        _verify_auth(request, config)
+        if _client_ip(request) not in ("127.0.0.1", "::1", "localhost"):
+            raise HTTPException(
+                status_code=403,
+                detail="Consolidation control is restricted to localhost clients.",
+            )
+        from paper_consolidator.store import ConsolidationStore
+
+        def _apply() -> dict[str, Any]:
+            wstore = ConsolidationStore(config.consolidation_db_path, read_only=False)
+            upd: dict[str, Any] = {}
+            if req.paused is not None:
+                upd["paused"] = req.paused
+                upd["service_state"] = "paused" if req.paused else "running"
+            if req.rate_limit_per_min is not None:
+                upd["rate_limit_per_min"] = req.rate_limit_per_min
+            if req.backfill_batch_size is not None:
+                upd["backfill_batch_size"] = req.backfill_batch_size
+            if req.llm_enabled is not None:
+                upd["llm_enabled"] = req.llm_enabled
+            ctrl = wstore.update_control(**upd)
+            if upd:
+                wstore.log_activity("tui_control", f"Updated consolidation control: {upd}")
+            return ctrl
+
+        return await anyio.to_thread.run_sync(_apply)
 
     @app.get("/api/hermes-config")
     async def api_hermes_config(request: Request) -> dict[str, Any]:

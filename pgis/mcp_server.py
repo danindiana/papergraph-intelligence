@@ -315,6 +315,157 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "required": ["question"],
         },
     },
+    {
+        "name": "resolve_concept",
+        "description": (
+            "Resolve a scientific term or acronym to one or more canonical scientific concepts "
+            "and disambiguated scientific senses (e.g., Diffusion, Consolidation, Replay, LBA, BNN). "
+            "Returns multiple candidate senses with disciplines, definitions, and governing assumptions "
+            "whenever ambiguity cannot be reliably resolved."
+        ),
+        "annotations": _READONLY_ANNOTATIONS,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "term": {
+                    "type": "string",
+                    "description": "Scientific concept, phrase, or acronym to resolve and disambiguate.",
+                },
+                "context": {
+                    "type": "string",
+                    "description": "Optional surrounding scientific context or domain clues for disambiguation.",
+                    "default": "",
+                },
+            },
+            "required": ["term"],
+        },
+    },
+    {
+        "name": "search_mechanisms",
+        "description": (
+            "Search consolidated FormalMechanism records by mathematical structure, scientific "
+            "description, applicable domain, or computational operation. Reports coverage honestly."
+        ),
+        "annotations": _READONLY_ANNOTATIONS,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Mathematical mechanism, operation, invariant, or scientific domain query.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Maximum mechanisms to return (1-50, default 10).",
+                    "default": 10,
+                    "minimum": 1,
+                    "maximum": 50,
+                },
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "find_equivalences",
+        "description": (
+            "Retrieve symbolically verified and candidate cross-disciplinary equivalences, "
+            "specializations, or structural analogies between scientific mechanisms, including "
+            "explicit variable/parameter mappings, required assumptions, limitations, and verification status."
+        ),
+        "annotations": _READONLY_ANNOTATIONS,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Mechanism or concept name (e.g. 'Softmax', 'Boltzmann', 'Diffusion').",
+                },
+                "include_candidates": {
+                    "type": "boolean",
+                    "description": "Include unverified candidate equivalences/analogies alongside verified ones (default true).",
+                    "default": True,
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Maximum relationships to return (1-30, default 15).",
+                    "default": 15,
+                    "minimum": 1,
+                    "maximum": 30,
+                },
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "get_mechanism",
+        "description": (
+            "Retrieve a FormalMechanism's complete structured representation: equations, normalized "
+            "SymPy expressions, inputs/outputs, parameters, governing assumptions, invariants, "
+            "computational composition graph, limitations, and supporting literature."
+        ),
+        "annotations": _READONLY_ANNOTATIONS,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "mechanism": {
+                    "type": "string",
+                    "description": "Mechanism ID (e.g. 'mech_exp_family_softmax') or mechanism/alias name.",
+                },
+            },
+            "required": ["mechanism"],
+        },
+    },
+    {
+        "name": "find_compositions",
+        "description": (
+            "Identify formal mechanisms and scientific primitives that can be composed for a "
+            "scientific or engineering goal, strictly separating formally typed compositions "
+            "from heuristic interface-compatible suggestions."
+        ),
+        "annotations": _READONLY_ANNOTATIONS,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "goal": {
+                    "type": "string",
+                    "description": "Target scientific, mathematical, or computational problem/pipeline.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Maximum compositions to return per category (1-20, default 8).",
+                    "default": 8,
+                    "minimum": 1,
+                    "maximum": 20,
+                },
+            },
+            "required": ["goal"],
+        },
+    },
+    {
+        "name": "get_provenance",
+        "description": (
+            "Return source identity, extraction history, verification status (e.g. source_verified, "
+            "neo4j_only, source_missing), consolidation checkpoint, and evidence lineage for a "
+            "paper, canonical concept, or formal mechanism."
+        ),
+        "annotations": _READONLY_ANNOTATIONS,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "identifier": {
+                    "type": "string",
+                    "description": "Paper hash/name, mechanism ID/name, or concept name.",
+                },
+                "entity_type": {
+                    "type": "string",
+                    "enum": ["auto", "paper", "mechanism", "concept"],
+                    "description": "Optional entity hint (default: auto).",
+                    "default": "auto",
+                },
+            },
+            "required": ["identifier"],
+        },
+    },
 ]
 
 
@@ -334,6 +485,10 @@ class MCPHandler:
             args.get("query")
             or args.get("question")
             or args.get("concept")
+            or args.get("term")
+            or args.get("mechanism")
+            or args.get("goal")
+            or args.get("identifier")
             or args.get("claim_or_topic")
             or args.get("paper_id")
             or (f"{args.get('source', '')} <-> {args.get('target', '')}" if "source" in args else "")
@@ -407,6 +562,42 @@ class MCPHandler:
                     include_code=bool(args.get("include_code", False)),
                 )
                 rc = len(res.get("packet", {}).get("P_provenance", []))
+            elif tool_name == "resolve_concept":
+                res, cache_hit = self.retrieval.resolve_concept(
+                    term=str(args["term"]),
+                    context=str(args.get("context", "")),
+                )
+                rc = len(res.get("senses", [])) + len(res.get("canonical_matches", []))
+            elif tool_name == "search_mechanisms":
+                res, cache_hit = self.retrieval.search_mechanisms(
+                    query=str(args["query"]),
+                    limit=int(args.get("limit", 10)),
+                )
+                rc = res.get("count", 0)
+            elif tool_name == "find_equivalences":
+                res, cache_hit = self.retrieval.find_equivalences(
+                    query=str(args["query"]),
+                    include_candidates=bool(args.get("include_candidates", True)),
+                    limit=int(args.get("limit", 15)),
+                )
+                rc = res.get("count", 0)
+            elif tool_name == "get_mechanism":
+                res, cache_hit = self.retrieval.get_mechanism(
+                    mechanism_id_or_name=str(args["mechanism"]),
+                )
+                rc = 1 if res.get("found") else 0
+            elif tool_name == "find_compositions":
+                res, cache_hit = self.retrieval.find_compositions(
+                    goal=str(args["goal"]),
+                    limit=int(args.get("limit", 8)),
+                )
+                rc = len(res.get("formal_compositions", [])) + len(res.get("heuristic_suggestions", []))
+            elif tool_name == "get_provenance":
+                res, cache_hit = self.retrieval.get_provenance(
+                    identifier=str(args["identifier"]),
+                    entity_type=str(args.get("entity_type", "auto")),
+                )
+                rc = 1 if res.get("found") else 0
             else:
                 raise KeyError(f"Unknown tool: {tool_name}")
 
