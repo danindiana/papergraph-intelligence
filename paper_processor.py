@@ -26,7 +26,6 @@ import functools
 import hashlib
 import json
 import os
-import re
 import signal
 import sqlite3
 import subprocess
@@ -54,6 +53,9 @@ except ImportError:
 
 # Local-first OCR fallback for scanned / image-only PDFs (optional at runtime).
 import paper_store
+from paper_core.chunking import build_chunks, map_reduce_chunks as _core_map_reduce
+from paper_core.diagrams import ensure_neon_black, parse_diagrams, render_dot
+from paper_core.prompts import DIAGRAM_PROMPT, PROMPTS
 from ocr_fallback import (
     DEFAULT_DPI,
     DEFAULT_LANG,
@@ -291,124 +293,9 @@ def provision_ollama(verbose: bool = False) -> bool:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# PROMPTS
+# PROMPTS (shared single source of truth in paper_core/)
 # ══════════════════════════════════════════════════════════════════════════════
-PROMPTS = {
-    "summary": textwrap.dedent("""\
-        Write a comprehensive, well-structured summary of this AI/ML research paper.
-        Your summary must cover ALL of the following:
-          1. Motivation & Problem Statement — what gap does this address?
-          2. Core Methodology — how does the approach work at a high level?
-          3. Key Contributions — what is genuinely novel?
-          4. Experimental Setup & Results — benchmarks, datasets, metrics, numbers
-          5. Limitations & Failure Modes — where does the approach break down?
-          6. Significance — how does this advance the field?
-        Be thorough and precise. Use section headers."""),
-    "logic": textwrap.dedent("""\
-        Refactor the paper's core insights using rigorous symbolic logic and formal notation.
-        Structure your response as:
-
-        ## 1. Core Definitions & Notation
-        Define all entities, sets, and functions with formal notation (∈, ⊂, →, ℝⁿ, etc.)
-
-        ## 2. Key Theorems & Propositions
-        State the paper's central claims as formal propositions with ∀, ∃, →, ↔ quantifiers.
-
-        ## 3. Algorithm Formalisation
-        Express each major algorithm using pseudocode with mathematical notation,
-        loop invariants, and complexity bounds (O, Ω, Θ).
-
-        ## 4. Optimality & Convergence Conditions
-        State any convergence theorems, loss landscape properties, or PAC-learning bounds.
-
-        ## 5. Information-Theoretic View
-        Express the core learning objective using entropy H(·), KL divergence, mutual information I(·;·) where applicable.
-        
-        At the very end of your response, output a fenced JSON block containing all parsed concepts, theorems, and algorithms.
-        Use this exact schema:
-        ```json
-        {
-          "concepts": [{"name": "Concept Name", "description": "Concept Description"}],
-          "theorems": [{"name": "Theorem Name", "statement": "Theorem Statement"}],
-          "algorithms": [{"name": "Algorithm Name", "pseudocode": "Brief pseudocode text", "invariant": "Invariant condition"}]
-        }
-        ```"""),
-    "cpp": textwrap.dedent("""\
-        Refactor the paper's core insights using well-crafted C++ code examples.
-        Requirements:
-          - Use modern C++20 / C++23 (concepts, ranges, coroutines, std::expected, etc.)
-          - Implement the key algorithms and data structures described in the paper
-          - Each code block must open with a comment block citing the relevant paper section/equation
-          - Provide at least 3 self-contained, compilable examples
-          - Include a main() that exercises each implementation with sample data
-          - Prefer STL containers and algorithms; avoid raw owning pointers
-          - Show template metaprogramming or concept constraints where they model the paper's abstractions
-          - Add inline comments explaining the mapping from math → code
-          
-        At the very end of your response, output a fenced JSON block containing all C++ examples.
-        Use this exact schema:
-        ```json
-        {
-          "examples": [{"name": "Example Name", "code": "The full C++ code string", "complexity": "Big O string if applicable"}]
-        }
-        ```"""),
-    "extras": textwrap.dedent("""\
-        Provide deep additional analysis beyond what the paper itself claims:
-
-        ## 1. Open Questions
-        What does this paper leave unresolved? What follow-up experiments are obviously needed?
-
-        ## 2. Related Work & Connections
-        How does this relate to other landmark AI/ML papers? What does it supersede?
-        What does it complement? Are there surprising connections to other subfields?
-
-        ## 3. Practical Deployment Considerations
-        Real-world tradeoffs: latency, memory, data requirements, failure modes in production.
-
-        ## 4. Critical Assessment
-        Evaluate the paper's claims critically:
-          - Is the experimental setup fair and reproducible?
-          - Are there cherry-picked baselines?
-          - Do the ablations actually support the claimed conclusions?
-
-        ## 5. Surprising or Underappreciated Insights
-        What does the paper imply but not say explicitly? What would a careful reader notice
-        that a casual reader would miss?
-
-        ## 6. One-Paragraph Pitch & One-Paragraph Critique
-        Steelman the paper in one paragraph. Then write the strongest possible critique in one paragraph."""),
-}
-
-# Diagram generation prompt — model must return delimited DOT blocks
-DIAGRAM_PROMPT = textwrap.dedent("""\
-    Generate exactly 6 Graphviz DOT diagrams that illuminate this AI/ML paper from 6 different angles:
-
-      Diagram 1 — High-Level Architecture / System Overview
-      Diagram 2 — Data Flow & Processing Pipeline
-      Diagram 3 — Core Algorithm as a Flowchart
-      Diagram 4 — Concept Taxonomy / Knowledge Hierarchy
-      Diagram 5 — Training Loop / Optimisation Dynamics
-      Diagram 6 — Comparison vs Prior Art (or Ablation Structure)
-
-    ══ MANDATORY VISUAL STYLE (apply to EVERY diagram) ══
-      graph-level:  bgcolor="black"
-      node default: style=filled, fillcolor="#0a0a0a", fontname="Courier New", fontsize=11
-      Use NEON accent colours for borders, labels, and edges. Pick from:
-        Electric Green  #00FF41    Hot Magenta  #FF00FF    Cyan      #00FFFF
-        Neon Orange     #FF6600    Volt Yellow  #FFFF00    Hot Pink  #FF0055
-        Chartreuse      #7FFF00    Electric Blue #0080FF   Lavender  #DA70FF
-      Edges: penwidth=2.0, use neon colours (vary per diagram)
-      Graph titles: use label= and labelloc=t with a bright fontcolor
-      Mix rankdir=LR and rankdir=TB between diagrams for variety.
-
-    ══ OUTPUT FORMAT — strictly follow this delimiter pattern ══
-    ===DIAGRAM_START: <Descriptive Title for Diagram N>===
-    digraph G {
-      // ... full valid DOT source ...
-    }
-    ===DIAGRAM_END===
-
-    Output ONLY the 6 delimited DOT blocks. No prose before, between, or after.""")
+# Imported from paper_core at top of module.
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -725,111 +612,19 @@ def prompt_model_selection(models: list[tuple] | None = None) -> str:
         print(f"  Please enter 1–{len(models)}")
 
 
-def build_chunks(pages: list[str], window: int = 12, overlap: int = 2) -> list[str]:
-    """Sliding-window chunking with overlap to preserve cross-page context."""
-    if len(pages) <= window:
-        return ["\n\n".join(pages)]
-    chunks, i = [], 0
-    while i < len(pages):
-        end = min(i + window, len(pages))
-        chunks.append("\n\n".join(pages[i:end]))
-        if end == len(pages):
-            break
-        i += window - overlap
-    return chunks
-
-
 def map_reduce_chunks(
     chunks: list[str],
     backend: Backend,
     model: str,
 ) -> str:
-    """Summarise each chunk, then return joined summaries as condensed context."""
-    if len(chunks) == 1:
-        return chunks[0]
-
-    print(f"      ↳ Map-reduce: {len(chunks)} chunks …")
-    partial: list[str] = []
-    for idx, chunk in enumerate(chunks, 1):
-        if _shutdown.is_set():
-            raise _ShutdownRequested()
-        prompt = (
-            f"You are reading chunk {idx} of {len(chunks)} of an AI/ML research paper. "
-            "Summarise this chunk concisely, preserving all technical details, "
-            "equations, and experimental results:\n\n" + chunk[:18000]
-        )
-        summary = backend.call(prompt, model, ctx_tokens=16384)
-        partial.append(f"### Chunk {idx}/{len(chunks)}\n{summary}")
-        print(f"        chunk {idx}/{len(chunks)} ✓")
-
-    return "\n\n---\n\n".join(partial)
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# DIAGRAM  PARSING  +  RENDERING
-# ══════════════════════════════════════════════════════════════════════════════
-_DELIM_RE = re.compile(
-    r"===DIAGRAM_START:\s*(.+?)===\s*(.*?)===DIAGRAM_END===",
-    re.DOTALL | re.IGNORECASE,
-)
-# Fallback: bare ``` or ```dot fences
-_FENCE_RE = re.compile(
-    r"```(?:dot|graphviz)?\s*\n?((?:digraph|graph)\b.*?)```",
-    re.DOTALL | re.IGNORECASE,
-)
-
-
-def parse_diagrams(raw: str) -> list[tuple[str, str]]:
-    results: list[tuple[str, str]] = []
-
-    for m in _DELIM_RE.finditer(raw):
-        title = m.group(1).strip()
-        dot = m.group(2).strip()
-        if dot and ("digraph" in dot.lower() or "graph" in dot.lower()):
-            results.append((title, dot))
-
-    if not results:  # fallback — try fenced blocks
-        for idx, m in enumerate(_FENCE_RE.finditer(raw), 1):
-            results.append((f"diagram_{idx:02d}", m.group(1).strip()))
-
-    return results
-
-
-def ensure_neon_black(dot_src: str) -> str:
-    """
-    Inject bgcolor=black and a default neon node style if the LLM forgot.
-    Non-destructive: skips injection if already present.
-    """
-    if "bgcolor" not in dot_src:
-        dot_src = re.sub(
-            r"((?:di)?graph\s+\w*\s*\{)",
-            r'\1\n  graph [bgcolor="black" fontcolor="#00FF41" fontname="Courier New"];'
-            r'\n  node  [style=filled fillcolor="#0a0a0a" color="#00FF41" fontcolor="#00FF41" fontname="Courier New"];'
-            r'\n  edge  [color="#FF00FF" penwidth=2.0];',
-            dot_src,
-            count=1,
-        )
-    return dot_src
-
-
-def render_dot(dot_src: str) -> str | None:
-    """Render DOT source to SVG text (in-memory — no filesystem output)."""
-    try:
-        r = subprocess.run(
-            ["dot", "-Tsvg"],
-            input=dot_src,
-            text=True,
-            capture_output=True,
-            timeout=30,
-            check=False,
-        )
-        return r.stdout if r.returncode == 0 else None
-    except FileNotFoundError:
-        print("      ⚠️  graphviz `dot` not found — SVGs will not be rendered")
-        print("          Fix: sudo apt install graphviz")
-        return None
-    except Exception:
-        return None
+    """Delegate map-reduce chunking to paper_core with graceful shutdown hook."""
+    return _core_map_reduce(
+        chunks,
+        backend,
+        model,
+        should_stop=_shutdown.is_set,
+        on_stop_exc=_ShutdownRequested,
+    )
 
 
 # ══════════════════════════════════════════════════════════════════════════════
