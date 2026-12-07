@@ -1,0 +1,113 @@
+# Unified CPU Intelligence Stack for Paper Processor
+#
+# Runs PGIS MCP, Paper Consolidator, and visualization dashboards in lightweight
+# containers with resource caps, healthchecks, and log rotation while leaving
+# GPU-bound `paper_proc_smrtevict.py` + Ollama + existing Neo4j untouched.
+#
+# Usage:
+#   docker compose -f docker-compose.intel.yml build
+#   docker compose -f docker-compose.intel.yml up -d
+#   docker compose -f docker-compose.intel.yml ps
+
+x-common-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  pgis:
+    build:
+      context: .
+      dockerfile: Dockerfile.intel
+    image: papergraph-intel:latest
+    container_name: papergraph-pgis
+    network_mode: host
+    restart: unless-stopped
+    logging: *default-logging
+    command: ["python", "-m", "pgis", "serve", "--host", "0.0.0.0", "--port", "${PGIS_PORT:-8787}"]
+    environment:
+      - NEO4J_URI=${NEO4J_URI:-bolt://127.0.0.1:7687}
+      - NEO4J_USER=${NEO4J_USER:-neo4j}
+      - NEO4J_PASSWORD=${NEO4J_PASSWORD:-password123}
+      - PAPER_PROCESSOR_DB=/data/papers.db
+      - PAPER_CONSOLIDATOR_DB=/data/consolidation.db
+      - PGIS_TOKEN_FILE=/config/pgis.token
+    volumes:
+      - ${PAPER_DATA_DIR:-/mnt/nvme_staging/paper_processor_data}:/data:ro
+      - ${PGIS_CONFIG_DIR:-~/.config/paper_processor}:/config:rw
+      - ${PDF_CORPUS_DIR:-/mnt/raid0/pdf_corpus}:${PDF_CORPUS_DIR:-/mnt/raid0/pdf_corpus}:ro
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1536M
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8787/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  paper-consolidator:
+    image: papergraph-intel:latest
+    container_name: papergraph-consolidator
+    network_mode: host
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      - pgis
+    command: ["python", "-m", "paper_consolidator", "serve"]
+    environment:
+      - NEO4J_URI=${NEO4J_URI:-bolt://127.0.0.1:7687}
+      - NEO4J_USER=${NEO4J_USER:-neo4j}
+      - NEO4J_PASSWORD=${NEO4J_PASSWORD:-password123}
+      - PAPER_PROCESSOR_DB=/data/papers.db
+      - PAPER_CONSOLIDATOR_DB=/data/consolidation.db
+      - CONSOLIDATOR_LLM_ENABLED=${CONSOLIDATOR_LLM_ENABLED:-false}
+      - CONSOLIDATOR_OLLAMA_URL=${CONSOLIDATOR_OLLAMA_URL:-http://127.0.0.1:11434}
+      - CONSOLIDATOR_EMBED_ENABLED=${CONSOLIDATOR_EMBED_ENABLED:-false}
+      - CONSOLIDATOR_BATCH_SIZE=${CONSOLIDATOR_BATCH_SIZE:-50}
+      - CONSOLIDATOR_RATE_PER_MIN=${CONSOLIDATOR_RATE_PER_MIN:-120}
+      - CONSOLIDATOR_PDF_ROOTS=${PDF_CORPUS_DIR:-/mnt/raid0/pdf_corpus}
+    volumes:
+      - ${PAPER_DATA_DIR:-/mnt/nvme_staging/paper_processor_data}:/data:rw
+      - ${PDF_CORPUS_DIR:-/mnt/raid0/pdf_corpus}:${PDF_CORPUS_DIR:-/mnt/raid0/pdf_corpus}:ro
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1536M
+
+  webgl-dashboard:
+    image: papergraph-intel:latest
+    container_name: papergraph-webgl
+    network_mode: host
+    restart: unless-stopped
+    logging: *default-logging
+    profiles: ["dashboards"]
+    command: ["python", "neo4j_viz/server.py"]
+    environment:
+      - NEO4J_URI=${NEO4J_URI:-bolt://127.0.0.1:7687}
+      - NEO4J_USER=${NEO4J_USER:-neo4j}
+      - NEO4J_PASSWORD=${NEO4J_PASSWORD:-password123}
+      - PAPER_PROCESSOR_DB=/data/papers.db
+    volumes:
+      - ${PAPER_DATA_DIR:-/mnt/nvme_staging/paper_processor_data}:/data:ro
+
+  cosmos-dashboard:
+    image: papergraph-intel:latest
+    container_name: papergraph-cosmos
+    network_mode: host
+    restart: unless-stopped
+    logging: *default-logging
+    profiles: ["dashboards"]
+    command: ["python", "neo4j_viz/cosmos_server.py"]
+    environment:
+      - NEO4J_URI=${NEO4J_URI:-bolt://127.0.0.1:7687}
+      - NEO4J_USER=${NEO4J_USER:-neo4j}
+      - NEO4J_PASSWORD=${NEO4J_PASSWORD:-password123}
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1024M

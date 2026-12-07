@@ -1,0 +1,17 @@
+.git
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+.ruff_cache
+backups
+fork_*
+wizard/target
+neo4j_viz/data
+neo4j_viz/logs
+neo4j_viz/import
+neo4j_viz/plugins
+*.log
+*.db
+*.db-wal
+*.db-shm
