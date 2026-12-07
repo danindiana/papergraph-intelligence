@@ -1,0 +1,29 @@
+# Independent systemd user service for Paper Consolidator.
+# Operates completely independently of paper_proc_smrtevict.py (CPU-first by default).
+#
+# Install:
+#   mkdir -p ~/.config/systemd/user
+#   cp configs/paper-consolidator.service ~/.config/systemd/user/paper-consolidator.service
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now paper-consolidator.service
+#   systemctl --user status paper-consolidator.service
+
+[Unit]
+Description=Paper Processor Scientific Knowledge Consolidator (G2/G3/G4)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/jeb/programs/python_programs/paper_processor
+Environment=NEO4J_URI=bolt://localhost:7687
+Environment=PAPER_PROCESSOR_DB=/mnt/nvme_staging/paper_processor_data/papers.db
+Environment=PAPER_CONSOLIDATOR_DB=/mnt/nvme_staging/paper_processor_data/consolidation.db
+Environment=CONSOLIDATOR_LLM_ENABLED=false
+Environment=CONSOLIDATOR_BATCH_SIZE=25
+Environment=CONSOLIDATOR_RATE_PER_MIN=60
+ExecStart=/home/jeb/programs/python_programs/paper_processor/.venv/bin/python -m paper_consolidator serve
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

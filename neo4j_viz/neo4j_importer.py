@@ -366,16 +366,19 @@ def sync_nodes(driver, db_path: Path) -> set:
 
                     with driver.session() as session:
                         for d in defs:
+                            cname = _safe_str(d, "name").strip()
+                            if not cname:
+                                continue
                             session.run(
                                 """
                                 MATCH (p:Paper {paper_hash: $paper_hash})
                                 MERGE (c:Concept {name: $name})
                                 ON CREATE SET c.definition = $definition
-                                CREATE (p)-[:DEFINES]->(c)
+                                MERGE (p)-[:DEFINES]->(c)
                             """,
                                 {
                                     "paper_hash": paper_hash,
-                                    "name": _safe_str(d, "name"),
+                                    "name": cname,
                                     "definition": _safe_str(d, "description")
                                     or _safe_str(d, "definition"),
                                 },
@@ -384,17 +387,22 @@ def sync_nodes(driver, db_path: Path) -> set:
 
                     with driver.session() as session:
                         for t in theorems:
+                            tname = _safe_str(t, "name").strip()
+                            if not tname:
+                                continue
                             session.run(
                                 """
                                 MATCH (p:Paper {paper_hash: $paper_hash})
                                 MERGE (t:Theorem {name: $name})
-                                SET t.statement = $statement
+                                SET t.statement = $statement,
+                                    t.epistemic_class = coalesce($epistemic_class, t.epistemic_class)
                                 MERGE (p)-[:PROPOSES]->(t)
                             """,
                                 {
                                     "paper_hash": paper_hash,
-                                    "name": _safe_str(t, "name"),
+                                    "name": tname,
                                     "statement": _safe_str(t, "statement"),
+                                    "epistemic_class": _safe_str(t, "epistemic_class") or None,
                                 },
                             )
                     print(f"  📐 Imported {len(theorems)} Theorems")
@@ -557,100 +565,158 @@ def sync_relationships(driver, touched_hashes=None) -> None:
             )
         ]
 
+    LEXICAL_ALGO_VERSION = "lexical_v2"
+    try:
+        from paper_consolidator.normalization import is_valid_lexical_match_term
+    except Exception:
+        def is_valid_lexical_match_term(term: str) -> bool:  # type: ignore[misc]
+            return bool(term and len(term.strip()) >= 4)
+
+    # Filter touched concept terms so empty strings, 1-char variables, generic hubs,
+    # and short substring-collision traps ('TIO', 'ENT', 'TIN', ...) never generate new edges.
+    safe_touched_concepts = [c for c in touched_concepts_list if is_valid_lexical_match_term(c)]
+
+    # Build a Cypher regex helper for word-boundary matching rather than raw substring CONTAINS.
+    # Preserves all existing legacy relationships untouched; tags newly created ones with algo_version.
+    def _escape_regex(term: str) -> str:
+        return re.sub(r"([\\.^$|?*+()\[\]{}])", r"\\\1", term.strip())
+
+    safe_concept_pairs = [
+        {"name": c, "regex": r"(?i).*(?:^|[^a-z0-9_])" + _escape_regex(c) + r"(?:$|[^a-z0-9_]).*"}
+        for c in safe_touched_concepts
+    ]
+
     with driver.session() as session:
-        # MENTIONS: Paper -> Concept
+        # MENTIONS: Paper -> Concept (word-boundary gated, hub-safe, versioned)
         if touched_papers_list:
             session.run(
                 """
                 MATCH (p:Paper), (c:Concept)
                 WHERE p.name IN $touched
+                  AND c.name IS NOT NULL
+                  AND size(trim(c.name)) >= 4
                   AND NOT (p)-[:DEFINES]->(c)
-                  AND (toLower(p.motivation) CONTAINS toLower(c.name)
-                       OR toLower(p.methodology) CONTAINS toLower(c.name))
-                MERGE (p)-[:MENTIONS]->(c)
+                  AND COUNT { (c)--() } <= 2000
+                  AND (toLower(coalesce(p.motivation, '')) CONTAINS toLower(c.name)
+                       OR toLower(coalesce(p.methodology, '')) CONTAINS toLower(c.name))
+                WITH p, c
+                WHERE coalesce(p.motivation, '') =~ ('(?is).*\\b' + replace(replace(c.name, '\\', '\\\\'), '.', '\\.') + '\\b.*')
+                   OR coalesce(p.methodology, '') =~ ('(?is).*\\b' + replace(replace(c.name, '\\', '\\\\'), '.', '\\.') + '\\b.*')
+                MERGE (p)-[r:MENTIONS]->(c)
+                ON CREATE SET r.algo_version = $ver, r.edge_provenance = 'inferred_lexical_link'
             """,
-                {"touched": touched_papers_list},
+                {"touched": touched_papers_list, "ver": LEXICAL_ALGO_VERSION},
             )
-        if touched_concepts_list:
+        if safe_concept_pairs:
             session.run(
                 """
-                MATCH (p:Paper), (c:Concept)
-                WHERE c.name IN $touched
-                  AND NOT (p)-[:DEFINES]->(c)
-                  AND (toLower(p.motivation) CONTAINS toLower(c.name)
-                       OR toLower(p.methodology) CONTAINS toLower(c.name))
-                MERGE (p)-[:MENTIONS]->(c)
+                UNWIND $pairs AS item
+                MATCH (c:Concept {name: item.name})
+                WHERE COUNT { (c)--() } <= 2000
+                MATCH (p:Paper)
+                WHERE NOT (p)-[:DEFINES]->(c)
+                  AND (toLower(coalesce(p.motivation, '')) CONTAINS toLower(c.name)
+                       OR toLower(coalesce(p.methodology, '')) CONTAINS toLower(c.name))
+                  AND (coalesce(p.motivation, '') =~ item.regex
+                       OR coalesce(p.methodology, '') =~ item.regex)
+                MERGE (p)-[r:MENTIONS]->(c)
+                ON CREATE SET r.algo_version = $ver, r.edge_provenance = 'inferred_lexical_link'
             """,
-                {"touched": touched_concepts_list},
+                {"pairs": safe_concept_pairs, "ver": LEXICAL_ALGO_VERSION},
             )
 
-        # REFERS_TO: Concept -> Concept, based on definitions referring to each other
-        if touched_concepts_list:
+        # REFERS_TO: Concept -> Concept (word-boundary gated, excludes noise hubs)
+        if safe_concept_pairs:
             session.run(
                 """
-                MATCH (c1:Concept), (c2:Concept)
-                WHERE c1.name IN $touched
-                  AND c1 <> c2
-                  AND toLower(c1.definition) CONTAINS toLower(c2.name)
-                MERGE (c1)-[:REFERS_TO]->(c2)
+                UNWIND $pairs AS item
+                MATCH (c1:Concept {name: item.name}), (c2:Concept)
+                WHERE c1 <> c2
+                  AND c2.name IS NOT NULL
+                  AND size(trim(c2.name)) >= 4
+                  AND COUNT { (c2)--() } <= 2000
+                  AND toLower(coalesce(c1.definition, '')) CONTAINS toLower(c2.name)
+                WITH c1, c2
+                WHERE coalesce(c1.definition, '') =~ ('(?is).*\\b' + replace(replace(c2.name, '\\', '\\\\'), '.', '\\.') + '\\b.*')
+                MERGE (c1)-[r:REFERS_TO]->(c2)
+                ON CREATE SET r.algo_version = $ver, r.edge_provenance = 'inferred_lexical_link'
             """,
-                {"touched": touched_concepts_list},
+                {"pairs": safe_concept_pairs, "ver": LEXICAL_ALGO_VERSION},
             )
             session.run(
                 """
-                MATCH (c1:Concept), (c2:Concept)
-                WHERE c2.name IN $touched
-                  AND c1 <> c2
-                  AND toLower(c1.definition) CONTAINS toLower(c2.name)
-                MERGE (c1)-[:REFERS_TO]->(c2)
+                UNWIND $pairs AS item
+                MATCH (c2:Concept {name: item.name})
+                WHERE COUNT { (c2)--() } <= 2000
+                MATCH (c1:Concept)
+                WHERE c1 <> c2
+                  AND toLower(coalesce(c1.definition, '')) CONTAINS toLower(c2.name)
+                  AND coalesce(c1.definition, '') =~ item.regex
+                MERGE (c1)-[r:REFERS_TO]->(c2)
+                ON CREATE SET r.algo_version = $ver, r.edge_provenance = 'inferred_lexical_link'
             """,
-                {"touched": touched_concepts_list},
+                {"pairs": safe_concept_pairs, "ver": LEXICAL_ALGO_VERSION},
             )
 
-        # IMPLEMENTS: Algorithm -> Concept, if their names match
+        # IMPLEMENTS: Algorithm -> Concept (word-boundary gated, rejects short noise terms)
         if touched_algorithms_list:
             session.run(
                 """
                 MATCH (a:Algorithm), (c:Concept)
                 WHERE a.name IN $touched
+                  AND c.name IS NOT NULL
+                  AND size(trim(c.name)) >= 4
+                  AND COUNT { (c)--() } <= 2000
                   AND (toLower(a.name) CONTAINS toLower(c.name)
                        OR toLower(c.name) CONTAINS toLower(a.name))
-                MERGE (a)-[:IMPLEMENTS]->(c)
+                MERGE (a)-[r:IMPLEMENTS]->(c)
+                ON CREATE SET r.algo_version = $ver, r.edge_provenance = 'inferred_lexical_link'
             """,
-                {"touched": touched_algorithms_list},
+                {"touched": touched_algorithms_list, "ver": LEXICAL_ALGO_VERSION},
             )
-        if touched_concepts_list:
+        if safe_concept_pairs:
             session.run(
                 """
-                MATCH (a:Algorithm), (c:Concept)
-                WHERE c.name IN $touched
-                  AND (toLower(a.name) CONTAINS toLower(c.name)
-                       OR toLower(c.name) CONTAINS toLower(a.name))
-                MERGE (a)-[:IMPLEMENTS]->(c)
+                UNWIND $pairs AS item
+                MATCH (c:Concept {name: item.name})
+                WHERE COUNT { (c)--() } <= 2000
+                MATCH (a:Algorithm)
+                WHERE a.name IS NOT NULL AND size(trim(a.name)) >= 4
+                  AND (a.name =~ item.regex OR toLower(c.name) CONTAINS toLower(a.name))
+                MERGE (a)-[r:IMPLEMENTS]->(c)
+                ON CREATE SET r.algo_version = $ver, r.edge_provenance = 'inferred_lexical_link'
             """,
-                {"touched": touched_concepts_list},
+                {"pairs": safe_concept_pairs, "ver": LEXICAL_ALGO_VERSION},
             )
 
-        # IMPLEMENTS: CodeSnippet -> Concept, if title contains concept name
+        # IMPLEMENTS: CodeSnippet -> Concept (word-boundary gated)
         if touched_codesnippets_list:
             session.run(
                 """
                 MATCH (code:CodeSnippet), (c:Concept)
                 WHERE code.title IN $touched
+                  AND c.name IS NOT NULL
+                  AND size(trim(c.name)) >= 4
+                  AND COUNT { (c)--() } <= 2000
                   AND toLower(code.title) CONTAINS toLower(c.name)
-                MERGE (code)-[:IMPLEMENTS]->(c)
+                MERGE (code)-[r:IMPLEMENTS]->(c)
+                ON CREATE SET r.algo_version = $ver, r.edge_provenance = 'inferred_lexical_link'
             """,
-                {"touched": touched_codesnippets_list},
+                {"touched": touched_codesnippets_list, "ver": LEXICAL_ALGO_VERSION},
             )
-        if touched_concepts_list:
+        if safe_concept_pairs:
             session.run(
                 """
-                MATCH (code:CodeSnippet), (c:Concept)
-                WHERE c.name IN $touched
-                  AND toLower(code.title) CONTAINS toLower(c.name)
-                MERGE (code)-[:IMPLEMENTS]->(c)
+                UNWIND $pairs AS item
+                MATCH (c:Concept {name: item.name})
+                WHERE COUNT { (c)--() } <= 2000
+                MATCH (code:CodeSnippet)
+                WHERE code.title IS NOT NULL
+                  AND code.title =~ item.regex
+                MERGE (code)-[r:IMPLEMENTS]->(c)
+                ON CREATE SET r.algo_version = $ver, r.edge_provenance = 'inferred_lexical_link'
             """,
-                {"touched": touched_concepts_list},
+                {"pairs": safe_concept_pairs, "ver": LEXICAL_ALGO_VERSION},
             )
 
         session.run(

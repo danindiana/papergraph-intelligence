@@ -1,0 +1,1820 @@
+"""Derived consolidation SQLite WAL store (G_2, G_3, G_4 + checkpoints + coverage).
+
+Maintains all consolidated scientific knowledge, provenance reconciliation,
+epistemic classifications, reversible canonical assignments, formal mechanisms,
+scientific primitives, normalized mathematical expressions, typed scientific
+relationships, and incremental processing checkpoints — completely separate
+from the live `papers.db` ingestion store so paper ingestion is never blocked.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import time
+from pathlib import Path
+from typing import Any
+
+from paper_consolidator import ALGO_VERSION, SCHEMA_VERSION
+
+# Complete typed scientific relationship vocabulary (Section 13)
+SCIENTIFIC_RELATIONSHIP_TYPES: frozenset[str] = frozenset(
+    {
+        "INSTANCE_OF",
+        "ALIAS_OF",
+        "HAS_SENSE",
+        "CANDIDATE_SAME_AS",
+        "SIMILAR_ENTITY",
+        "RELATED_ENTITY",
+        "USES_MECHANISM",
+        "INSTANTIATES_PRIMITIVE",
+        "MATHEMATICALLY_EQUIVALENT_TO",
+        "STRUCTURALLY_ANALOGOUS_TO",
+        "FUNCTIONALLY_EQUIVALENT_TO",
+        "SPECIAL_CASE_OF",
+        "GENERALIZES",
+        "APPROXIMATES_UNDER",
+        "COMPOSES_WITH",
+        "DEPENDS_ON",
+        "REQUIRES_ASSUMPTION",
+        "PRESERVES_INVARIANT",
+        "VIOLATES_INVARIANT",
+        "INCOMPATIBLE_WITH",
+        "SUPPORTS_CLAIM",
+        "CONFLICTS_WITH_CLAIM",
+        "IMPLEMENTED_BY",
+        "VERIFIED_AGAINST",
+    }
+)
+
+RELATIONSHIP_CREATION_METHODS: frozenset[str] = frozenset(
+    {
+        "lexical_candidate",
+        "semantic_candidate",
+        "author_stated",
+        "llm_proposed",
+        "symbolically_verified",
+        "computationally_tested",
+        "human_reviewed",
+    }
+)
+
+PROVENANCE_STATUSES: frozenset[str] = frozenset(
+    {
+        "source_verified",
+        "source_available",
+        "metadata_only",
+        "extraction_only",
+        "neo4j_only",
+        "source_missing",
+        "source_mismatch",
+        "partial_ingestion",
+        "unknown",
+    }
+)
+
+PROCESSING_STATES: frozenset[str] = frozenset(
+    {
+        "not_yet_processed",
+        "processed_unresolved",
+        "candidate_available",
+        "verified_conditional",
+        "verification_unavailable",
+        "rejected",
+    }
+)
+
+_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS consolidation_control (
+    id                      INTEGER PRIMARY KEY CHECK (id = 1),
+    service_state           TEXT NOT NULL DEFAULT 'stopped',
+    paused                  INTEGER NOT NULL DEFAULT 0,
+    rate_limit_per_min      REAL NOT NULL DEFAULT 60.0,
+    backfill_batch_size     INTEGER NOT NULL DEFAULT 25,
+    llm_enabled             INTEGER NOT NULL DEFAULT 0,
+    ollama_url              TEXT NOT NULL DEFAULT 'http://127.0.0.1:11434',
+    ollama_model            TEXT NOT NULL DEFAULT 'qwen2.5:7b',
+    schema_version          TEXT NOT NULL DEFAULT '1.0.0',
+    algo_version            TEXT NOT NULL DEFAULT '1.0.0',
+    current_task            TEXT NOT NULL DEFAULT 'idle',
+    last_checkpoint_at      TEXT NOT NULL DEFAULT '',
+    last_heartbeat_at       TEXT NOT NULL DEFAULT '',
+    papers_per_min          REAL NOT NULL DEFAULT 0.0,
+    llm_calls_total         INTEGER NOT NULL DEFAULT 0,
+    llm_calls_last_hour     INTEGER NOT NULL DEFAULT 0,
+    updated_at              TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS paper_checkpoints (
+    paper_hash              TEXT PRIMARY KEY,
+    paper_name              TEXT NOT NULL DEFAULT '',
+    source_revision_hash    TEXT NOT NULL DEFAULT '',
+    status                  TEXT NOT NULL DEFAULT 'pending',
+    attempts                INTEGER NOT NULL DEFAULT 0,
+    last_error              TEXT NOT NULL DEFAULT '',
+    provenance_status       TEXT NOT NULL DEFAULT 'unknown',
+    document_type           TEXT NOT NULL DEFAULT 'unknown_document',
+    completeness_json       TEXT NOT NULL DEFAULT '{}',
+    concepts_processed      INTEGER NOT NULL DEFAULT 0,
+    mechanisms_linked       INTEGER NOT NULL DEFAULT 0,
+    schema_version          TEXT NOT NULL DEFAULT '1.0.0',
+    algo_version            TEXT NOT NULL DEFAULT '1.0.0',
+    processed_at            TEXT NOT NULL DEFAULT '',
+    updated_at              TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS provenance_records (
+    paper_hash              TEXT PRIMARY KEY,
+    paper_name              TEXT NOT NULL DEFAULT '',
+    neo4j_node_count        INTEGER NOT NULL DEFAULT 0,
+    in_sqlite               INTEGER NOT NULL DEFAULT 0,
+    in_ocr_cache            INTEGER NOT NULL DEFAULT 0,
+    registered_pdf_path     TEXT NOT NULL DEFAULT '',
+    verified_pdf_path       TEXT NOT NULL DEFAULT '',
+    verified_sha256_prefix  TEXT NOT NULL DEFAULT '',
+    canonical_title         TEXT NOT NULL DEFAULT '',
+    title_source            TEXT NOT NULL DEFAULT 'unknown',
+    arxiv_id                TEXT NOT NULL DEFAULT '',
+    doi                     TEXT NOT NULL DEFAULT '',
+    document_type           TEXT NOT NULL DEFAULT 'unknown_document',
+    verification_status     TEXT NOT NULL DEFAULT 'unknown',
+    notes                   TEXT NOT NULL DEFAULT '',
+    checked_at              TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS canonical_concepts (
+    canonical_id                    TEXT PRIMARY KEY,
+    preferred_name                  TEXT NOT NULL,
+    normalized_key                  TEXT NOT NULL,
+    aliases_json                    TEXT NOT NULL DEFAULT '[]',
+    acronym_expansions_json         TEXT NOT NULL DEFAULT '[]',
+    disciplines_json                TEXT NOT NULL DEFAULT '[]',
+    definition                      TEXT NOT NULL DEFAULT '',
+    distinguishing_chars_json       TEXT NOT NULL DEFAULT '[]',
+    disambiguation_context          TEXT NOT NULL DEFAULT '',
+    verification_status             TEXT NOT NULL DEFAULT 'candidate_available',
+    processing_state                TEXT NOT NULL DEFAULT 'candidate_available',
+    supporting_papers_json          TEXT NOT NULL DEFAULT '[]',
+    source_entities_json            TEXT NOT NULL DEFAULT '[]',
+    supporting_papers_count         INTEGER NOT NULL DEFAULT 0,
+    source_entity_count             INTEGER NOT NULL DEFAULT 0,
+    domain_diversity                REAL NOT NULL DEFAULT 0.0,
+    ambiguity_score                 REAL NOT NULL DEFAULT 0.0,
+    consolidation_version           TEXT NOT NULL DEFAULT '1.0.0',
+    created_at                      TEXT NOT NULL DEFAULT '',
+    updated_at                      TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS concept_senses (
+    sense_id                TEXT PRIMARY KEY,
+    term                    TEXT NOT NULL,
+    normalized_term         TEXT NOT NULL,
+    canonical_id            TEXT NOT NULL REFERENCES canonical_concepts(canonical_id),
+    discipline              TEXT NOT NULL DEFAULT '',
+    mechanism_summary       TEXT NOT NULL DEFAULT '',
+    inputs_outputs          TEXT NOT NULL DEFAULT '',
+    governing_assumptions   TEXT NOT NULL DEFAULT '',
+    related_terms_json      TEXT NOT NULL DEFAULT '[]',
+    disambiguation_clues    TEXT NOT NULL DEFAULT '[]',
+    supporting_papers_json  TEXT NOT NULL DEFAULT '[]',
+    verification_status     TEXT NOT NULL DEFAULT 'candidate_available',
+    updated_at              TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS concept_assignments (
+    assignment_id           TEXT PRIMARY KEY,
+    source_concept_name     TEXT NOT NULL,
+    normalized_source_name  TEXT NOT NULL,
+    canonical_id            TEXT NOT NULL REFERENCES canonical_concepts(canonical_id),
+    sense_id                TEXT NOT NULL DEFAULT '',
+    relation_type           TEXT NOT NULL DEFAULT 'INSTANCE_OF',
+    confidence              REAL NOT NULL DEFAULT 0.5,
+    match_method            TEXT NOT NULL DEFAULT 'normalized_exact',
+    evidence_papers_json    TEXT NOT NULL DEFAULT '[]',
+    reversible_active       INTEGER NOT NULL DEFAULT 1,
+    creation_method         TEXT NOT NULL DEFAULT 'semantic_candidate',
+    verification_status     TEXT NOT NULL DEFAULT 'candidate_available',
+    consolidation_version   TEXT NOT NULL DEFAULT '1.0.0',
+    created_at              TEXT NOT NULL DEFAULT '',
+    updated_at              TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS scientific_primitives (
+    primitive_id            TEXT PRIMARY KEY,
+    name                    TEXT NOT NULL,
+    category                TEXT NOT NULL DEFAULT '',
+    description             TEXT NOT NULL DEFAULT '',
+    input_signature         TEXT NOT NULL DEFAULT '',
+    output_signature        TEXT NOT NULL DEFAULT '',
+    invariants_json         TEXT NOT NULL DEFAULT '[]',
+    formal_template         TEXT NOT NULL DEFAULT '',
+    is_seed                 INTEGER NOT NULL DEFAULT 1,
+    version                 TEXT NOT NULL DEFAULT '1.0.0',
+    updated_at              TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS formal_mechanisms (
+    mechanism_id                TEXT PRIMARY KEY,
+    name                        TEXT NOT NULL,
+    aliases_json                TEXT NOT NULL DEFAULT '[]',
+    description                 TEXT NOT NULL DEFAULT '',
+    canonical_concept_id        TEXT NOT NULL DEFAULT '',
+    input_types_json            TEXT NOT NULL DEFAULT '[]',
+    output_types_json           TEXT NOT NULL DEFAULT '[]',
+    parameters_json             TEXT NOT NULL DEFAULT '[]',
+    equations_json              TEXT NOT NULL DEFAULT '[]',
+    assumptions_json            TEXT NOT NULL DEFAULT '[]',
+    constraints_json            TEXT NOT NULL DEFAULT '[]',
+    invariants_json             TEXT NOT NULL DEFAULT '[]',
+    computational_ops_json      TEXT NOT NULL DEFAULT '[]',
+    composition_graph_json      TEXT NOT NULL DEFAULT '{}',
+    complexity                  TEXT NOT NULL DEFAULT '',
+    applicable_domains_json     TEXT NOT NULL DEFAULT '[]',
+    source_entities_json        TEXT NOT NULL DEFAULT '[]',
+    source_passages_json        TEXT NOT NULL DEFAULT '[]',
+    candidate_equivalences_json TEXT NOT NULL DEFAULT '[]',
+    known_limitations_json      TEXT NOT NULL DEFAULT '[]',
+    verification_status         TEXT NOT NULL DEFAULT 'candidate_available',
+    implementation_refs_json    TEXT NOT NULL DEFAULT '[]',
+    fundamentality_score        REAL NOT NULL DEFAULT 0.0,
+    version                     TEXT NOT NULL DEFAULT '1.0.0',
+    created_at                  TEXT NOT NULL DEFAULT '',
+    updated_at                  TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS math_expressions (
+    expr_id                 TEXT PRIMARY KEY,
+    mechanism_id            TEXT NOT NULL DEFAULT '',
+    source_paper_hash       TEXT NOT NULL DEFAULT '',
+    raw_latex               TEXT NOT NULL,
+    normalized_expr         TEXT NOT NULL DEFAULT '',
+    canonical_sympy         TEXT NOT NULL DEFAULT '',
+    free_variables_json     TEXT NOT NULL DEFAULT '[]',
+    bound_variables_json    TEXT NOT NULL DEFAULT '[]',
+    alpha_signature         TEXT NOT NULL DEFAULT '',
+    domain_assumptions_json TEXT NOT NULL DEFAULT '[]',
+    parse_status            TEXT NOT NULL DEFAULT 'unparsed',
+    created_at              TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS scientific_relationships (
+    rel_id                      TEXT PRIMARY KEY,
+    rel_type                    TEXT NOT NULL,
+    source_type                 TEXT NOT NULL,
+    source_id                   TEXT NOT NULL,
+    target_type                 TEXT NOT NULL,
+    target_id                   TEXT NOT NULL,
+    supporting_papers_json      TEXT NOT NULL DEFAULT '[]',
+    supporting_passages_json    TEXT NOT NULL DEFAULT '[]',
+    conditions_json             TEXT NOT NULL DEFAULT '[]',
+    variable_mapping_json       TEXT NOT NULL DEFAULT '{}',
+    parameter_mapping_json      TEXT NOT NULL DEFAULT '{}',
+    preserved_invariants_json   TEXT NOT NULL DEFAULT '[]',
+    failure_conditions_json     TEXT NOT NULL DEFAULT '[]',
+    derivation                  TEXT NOT NULL DEFAULT '',
+    creation_method             TEXT NOT NULL DEFAULT 'semantic_candidate',
+    verification_status         TEXT NOT NULL DEFAULT 'candidate_available',
+    verification_method         TEXT NOT NULL DEFAULT '',
+    consolidation_version       TEXT NOT NULL DEFAULT '1.0.0',
+    created_at                  TEXT NOT NULL DEFAULT '',
+    updated_at                  TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS epistemic_classifications (
+    item_id                 TEXT PRIMARY KEY,
+    paper_hash              TEXT NOT NULL,
+    entity_type             TEXT NOT NULL,
+    entity_name             TEXT NOT NULL,
+    epistemic_class         TEXT NOT NULL,
+    proof_status            TEXT NOT NULL DEFAULT 'unverified',
+    document_type           TEXT NOT NULL DEFAULT 'unknown_document',
+    warning                 TEXT NOT NULL DEFAULT '',
+    rationale               TEXT NOT NULL DEFAULT '',
+    classified_at           TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS activity_log (
+    id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp               TEXT NOT NULL,
+    event_type              TEXT NOT NULL,
+    summary                 TEXT NOT NULL,
+    details_json            TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE INDEX IF NOT EXISTS idx_cc_norm_key        ON canonical_concepts(normalized_key);
+CREATE INDEX IF NOT EXISTS idx_senses_norm_term   ON concept_senses(normalized_term);
+CREATE INDEX IF NOT EXISTS idx_assign_source      ON concept_assignments(source_concept_name);
+CREATE INDEX IF NOT EXISTS idx_assign_norm_source ON concept_assignments(normalized_source_name);
+CREATE INDEX IF NOT EXISTS idx_assign_canonical   ON concept_assignments(canonical_id);
+CREATE INDEX IF NOT EXISTS idx_mech_canonical     ON formal_mechanisms(canonical_concept_id);
+CREATE INDEX IF NOT EXISTS idx_rel_type           ON scientific_relationships(rel_type);
+CREATE INDEX IF NOT EXISTS idx_rel_src            ON scientific_relationships(source_type, source_id);
+CREATE INDEX IF NOT EXISTS idx_rel_tgt            ON scientific_relationships(target_type, target_id);
+CREATE INDEX IF NOT EXISTS idx_epist_paper        ON epistemic_classifications(paper_hash);
+CREATE INDEX IF NOT EXISTS idx_epist_name         ON epistemic_classifications(entity_name);
+CREATE INDEX IF NOT EXISTS idx_prov_status        ON provenance_records(verification_status);
+CREATE INDEX IF NOT EXISTS idx_ckpt_status        ON paper_checkpoints(status);
+"""
+
+
+def now_iso() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def stable_id(prefix: str, key: str) -> str:
+    digest = hashlib.sha256(key.strip().lower().encode("utf-8")).hexdigest()[:16]
+    return f"{prefix}_{digest}"
+
+
+def _jloads(val: str | None, default: Any) -> Any:
+    if not val:
+        return default
+    try:
+        return json.loads(val)
+    except Exception:
+        return default
+
+
+def _merge_unique_list(existing: list[Any], additions: list[Any], *, limit: int = 200) -> list[Any]:
+    out = list(existing)
+    seen = {json.dumps(x, sort_keys=True) if isinstance(x, (dict, list)) else str(x).lower() for x in out}
+    for item in additions:
+        if item is None or item == "":
+            continue
+        k = json.dumps(item, sort_keys=True) if isinstance(item, (dict, list)) else str(item).lower()
+        if k not in seen:
+            seen.add(k)
+            out.append(item)
+            if len(out) >= limit:
+                break
+    return out
+
+
+class ConsolidationStore:
+    """Thread-safe SQLite WAL store for consolidated layers G_2, G_3, G_4."""
+
+    def __init__(self, db_path: Path, *, read_only: bool = False) -> None:
+        self.db_path = Path(db_path)
+        self.read_only = read_only
+        if not read_only:
+            self.ensure_schema()
+
+    def available(self) -> bool:
+        return self.db_path.exists() and self.db_path.is_file()
+
+    def _connect(self) -> sqlite3.Connection:
+        if self.read_only:
+            uri = f"file:{self.db_path}?mode=ro"
+            conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA query_only=ON")
+            conn.execute("PRAGMA busy_timeout=5000")
+            return conn
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(self.db_path), timeout=30.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA busy_timeout=30000")
+        conn.execute("PRAGMA foreign_keys=ON")
+        return conn
+
+    def ensure_schema(self) -> None:
+        conn = self._connect()
+        try:
+            conn.executescript(_SCHEMA_SQL)
+            ts = now_iso()
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO consolidation_control (
+                    id, service_state, paused, schema_version, algo_version, updated_at
+                ) VALUES (1, 'stopped', 0, ?, ?, ?)
+                """,
+                (SCHEMA_VERSION, ALGO_VERSION, ts),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    # ── Control & Heartbeat ──────────────────────────────────────────────────
+
+    def get_control(self) -> dict[str, Any]:
+        if not self.available():
+            return {
+                "service_state": "not_initialized",
+                "paused": False,
+                "rate_limit_per_min": 60.0,
+                "backfill_batch_size": 25,
+                "llm_enabled": False,
+                "schema_version": SCHEMA_VERSION,
+                "algo_version": ALGO_VERSION,
+                "current_task": "uninitialized",
+                "last_checkpoint_at": "",
+                "last_heartbeat_at": "",
+                "papers_per_min": 0.0,
+                "llm_calls_total": 0,
+                "llm_calls_last_hour": 0,
+            }
+        conn = self._connect()
+        try:
+            row = conn.execute("SELECT * FROM consolidation_control WHERE id = 1").fetchone()
+            if not row:
+                return {"service_state": "stopped", "paused": False}
+            d = dict(row)
+            d["paused"] = bool(d.get("paused"))
+            d["llm_enabled"] = bool(d.get("llm_enabled"))
+            return d
+        finally:
+            conn.close()
+
+    def update_control(self, **fields: Any) -> dict[str, Any]:
+        allowed = {
+            "service_state", "paused", "rate_limit_per_min", "backfill_batch_size",
+            "llm_enabled", "ollama_url", "ollama_model", "schema_version", "algo_version",
+            "current_task", "last_checkpoint_at", "last_heartbeat_at", "papers_per_min",
+            "llm_calls_total", "llm_calls_last_hour",
+        }
+        updates = {k: v for k, v in fields.items() if k in allowed}
+        if not updates:
+            return self.get_control()
+        if "paused" in updates:
+            updates["paused"] = 1 if updates["paused"] else 0
+        if "llm_enabled" in updates:
+            updates["llm_enabled"] = 1 if updates["llm_enabled"] else 0
+        updates["updated_at"] = now_iso()
+        cols = ", ".join(f"{k} = ?" for k in updates)
+        vals = list(updates.values())
+        conn = self._connect()
+        try:
+            conn.execute(f"UPDATE consolidation_control SET {cols} WHERE id = 1", vals)
+            conn.commit()
+        finally:
+            conn.close()
+        return self.get_control()
+
+    def log_activity(self, event_type: str, summary: str, details: dict[str, Any] | None = None) -> None:
+        conn = self._connect()
+        try:
+            conn.execute(
+                "INSERT INTO activity_log (timestamp, event_type, summary, details_json) VALUES (?, ?, ?, ?)",
+                (now_iso(), event_type, summary, json.dumps(details or {}, ensure_ascii=False)),
+            )
+            # Keep log bounded to last 500 events
+            conn.execute(
+                "DELETE FROM activity_log WHERE id NOT IN (SELECT id FROM activity_log ORDER BY id DESC LIMIT 500)"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def get_recent_activity(self, limit: int = 15) -> list[dict[str, Any]]:
+        if not self.available():
+            return []
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                "SELECT timestamp, event_type, summary, details_json FROM activity_log ORDER BY id DESC LIMIT ?",
+                (max(1, min(100, limit)),),
+            ).fetchall()
+            return [
+                {
+                    "timestamp": r["timestamp"],
+                    "event_type": r["event_type"],
+                    "summary": r["summary"],
+                    "details": _jloads(r["details_json"], {}),
+                }
+                for r in rows
+            ]
+        finally:
+            conn.close()
+
+    # ── Paper Checkpoints ────────────────────────────────────────────────────
+
+    def get_checkpoint(self, paper_hash: str) -> dict[str, Any] | None:
+        if not self.available():
+            return None
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT * FROM paper_checkpoints WHERE paper_hash = ?", (paper_hash,)
+            ).fetchone()
+            if not row:
+                return None
+            d = dict(row)
+            d["completeness"] = _jloads(d.pop("completeness_json", "{}"), {})
+            return d
+        finally:
+            conn.close()
+
+    def get_completed_revisions(self) -> dict[str, str]:
+        if not self.available():
+            return {}
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                "SELECT paper_hash, source_revision_hash FROM paper_checkpoints WHERE status = 'completed'"
+            ).fetchall()
+            return {r["paper_hash"]: r["source_revision_hash"] for r in rows}
+        finally:
+            conn.close()
+
+    def upsert_checkpoint(
+        self,
+        *,
+        paper_hash: str,
+        paper_name: str,
+        source_revision_hash: str,
+        status: str,
+        provenance_status: str = "unknown",
+        document_type: str = "unknown_document",
+        completeness: dict[str, str] | None = None,
+        concepts_processed: int = 0,
+        mechanisms_linked: int = 0,
+        last_error: str = "",
+        increment_attempts: bool = False,
+    ) -> None:
+        ts = now_iso()
+        conn = self._connect()
+        try:
+            existing = conn.execute(
+                "SELECT attempts FROM paper_checkpoints WHERE paper_hash = ?", (paper_hash,)
+            ).fetchone()
+            attempts = (int(existing["attempts"]) if existing else 0) + (1 if increment_attempts else 0)
+            conn.execute(
+                """
+                INSERT INTO paper_checkpoints (
+                    paper_hash, paper_name, source_revision_hash, status, attempts,
+                    last_error, provenance_status, document_type, completeness_json,
+                    concepts_processed, mechanisms_linked, schema_version, algo_version,
+                    processed_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(paper_hash) DO UPDATE SET
+                    paper_name = excluded.paper_name,
+                    source_revision_hash = excluded.source_revision_hash,
+                    status = excluded.status,
+                    attempts = excluded.attempts,
+                    last_error = excluded.last_error,
+                    provenance_status = excluded.provenance_status,
+                    document_type = excluded.document_type,
+                    completeness_json = excluded.completeness_json,
+                    concepts_processed = excluded.concepts_processed,
+                    mechanisms_linked = excluded.mechanisms_linked,
+                    schema_version = excluded.schema_version,
+                    algo_version = excluded.algo_version,
+                    processed_at = CASE WHEN excluded.status = 'completed' THEN excluded.processed_at ELSE paper_checkpoints.processed_at END,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    paper_hash,
+                    paper_name,
+                    source_revision_hash,
+                    status,
+                    attempts,
+                    last_error,
+                    provenance_status,
+                    document_type,
+                    json.dumps(completeness or {}, ensure_ascii=False),
+                    concepts_processed,
+                    mechanisms_linked,
+                    SCHEMA_VERSION,
+                    ALGO_VERSION,
+                    ts,
+                    ts,
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    # ── Provenance Records ───────────────────────────────────────────────────
+
+    def upsert_provenance(self, rec: dict[str, Any]) -> None:
+        status = rec.get("verification_status", "unknown")
+        if status not in PROVENANCE_STATUSES:
+            status = "unknown"
+        conn = self._connect()
+        try:
+            conn.execute(
+                """
+                INSERT INTO provenance_records (
+                    paper_hash, paper_name, neo4j_node_count, in_sqlite, in_ocr_cache,
+                    registered_pdf_path, verified_pdf_path, verified_sha256_prefix,
+                    canonical_title, title_source, arxiv_id, doi, document_type,
+                    verification_status, notes, checked_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(paper_hash) DO UPDATE SET
+                    paper_name = COALESCE(NULLIF(excluded.paper_name, ''), provenance_records.paper_name),
+                    neo4j_node_count = MAX(provenance_records.neo4j_node_count, excluded.neo4j_node_count),
+                    in_sqlite = excluded.in_sqlite,
+                    in_ocr_cache = excluded.in_ocr_cache,
+                    registered_pdf_path = COALESCE(NULLIF(excluded.registered_pdf_path, ''), provenance_records.registered_pdf_path),
+                    verified_pdf_path = COALESCE(NULLIF(excluded.verified_pdf_path, ''), provenance_records.verified_pdf_path),
+                    verified_sha256_prefix = COALESCE(NULLIF(excluded.verified_sha256_prefix, ''), provenance_records.verified_sha256_prefix),
+                    canonical_title = COALESCE(NULLIF(excluded.canonical_title, ''), provenance_records.canonical_title),
+                    title_source = CASE WHEN excluded.canonical_title <> '' THEN excluded.title_source ELSE provenance_records.title_source END,
+                    arxiv_id = COALESCE(NULLIF(excluded.arxiv_id, ''), provenance_records.arxiv_id),
+                    doi = COALESCE(NULLIF(excluded.doi, ''), provenance_records.doi),
+                    document_type = CASE WHEN excluded.document_type <> 'unknown_document' THEN excluded.document_type ELSE provenance_records.document_type END,
+                    verification_status = excluded.verification_status,
+                    notes = excluded.notes,
+                    checked_at = excluded.checked_at
+                """,
+                (
+                    rec["paper_hash"],
+                    rec.get("paper_name", ""),
+                    int(rec.get("neo4j_node_count", 0)),
+                    1 if rec.get("in_sqlite") else 0,
+                    1 if rec.get("in_ocr_cache") else 0,
+                    rec.get("registered_pdf_path", ""),
+                    rec.get("verified_pdf_path", ""),
+                    rec.get("verified_sha256_prefix", ""),
+                    rec.get("canonical_title", ""),
+                    rec.get("title_source", "unknown"),
+                    rec.get("arxiv_id", ""),
+                    rec.get("doi", ""),
+                    rec.get("document_type", "unknown_document"),
+                    status,
+                    rec.get("notes", ""),
+                    rec.get("checked_at") or now_iso(),
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def get_provenance(self, paper_hash: str) -> dict[str, Any] | None:
+        if not self.available():
+            return None
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT * FROM provenance_records WHERE paper_hash = ? OR paper_hash LIKE ? LIMIT 1",
+                (paper_hash, f"{paper_hash}%"),
+            ).fetchone()
+            if not row:
+                return None
+            d = dict(row)
+            d["in_sqlite"] = bool(d["in_sqlite"])
+            d["in_ocr_cache"] = bool(d["in_ocr_cache"])
+            return d
+        finally:
+            conn.close()
+
+    # ── Canonical Concepts, Senses & Reversible Assignments ──────────────────
+
+    def upsert_canonical_concept(self, concept: dict[str, Any]) -> str:
+        cid = concept.get("canonical_id") or stable_id("cc", concept["normalized_key"])
+        ts = now_iso()
+        conn = self._connect()
+        try:
+            existing = conn.execute(
+                "SELECT * FROM canonical_concepts WHERE canonical_id = ?", (cid,)
+            ).fetchone()
+            if existing:
+                aliases = _merge_unique_list(
+                    _jloads(existing["aliases_json"], []), concept.get("aliases") or []
+                )
+                acronyms = _merge_unique_list(
+                    _jloads(existing["acronym_expansions_json"], []),
+                    concept.get("acronym_expansions") or [],
+                )
+                disciplines = _merge_unique_list(
+                    _jloads(existing["disciplines_json"], []),
+                    concept.get("disciplines") or [],
+                )
+                chars = _merge_unique_list(
+                    _jloads(existing["distinguishing_chars_json"], []),
+                    concept.get("distinguishing_characteristics") or [],
+                )
+                papers = _merge_unique_list(
+                    _jloads(existing["supporting_papers_json"], []),
+                    concept.get("supporting_papers") or [],
+                    limit=500,
+                )
+                entities = _merge_unique_list(
+                    _jloads(existing["source_entities_json"], []),
+                    concept.get("source_entities") or [],
+                    limit=500,
+                )
+                defn = existing["definition"] or ""
+                new_defn = (concept.get("definition") or "").strip()
+                if len(new_defn) > len(defn):
+                    defn = new_defn
+                disambig = concept.get("disambiguation_context") or existing["disambiguation_context"] or ""
+                vstatus = concept.get("verification_status") or existing["verification_status"]
+                pstate = concept.get("processing_state") or existing["processing_state"]
+                amb = float(
+                    concept["ambiguity_score"]
+                    if "ambiguity_score" in concept
+                    else existing["ambiguity_score"]
+                )
+                dom_div = round(min(1.0, len(disciplines) / 4.0), 3)
+                conn.execute(
+                    """
+                    UPDATE canonical_concepts SET
+                        preferred_name = ?,
+                        aliases_json = ?,
+                        acronym_expansions_json = ?,
+                        disciplines_json = ?,
+                        definition = ?,
+                        distinguishing_chars_json = ?,
+                        disambiguation_context = ?,
+                        verification_status = ?,
+                        processing_state = ?,
+                        supporting_papers_json = ?,
+                        source_entities_json = ?,
+                        supporting_papers_count = ?,
+                        source_entity_count = ?,
+                        domain_diversity = ?,
+                        ambiguity_score = ?,
+                        consolidation_version = ?,
+                        updated_at = ?
+                    WHERE canonical_id = ?
+                    """,
+                    (
+                        concept.get("preferred_name") or existing["preferred_name"],
+                        json.dumps(aliases, ensure_ascii=False),
+                        json.dumps(acronyms, ensure_ascii=False),
+                        json.dumps(disciplines, ensure_ascii=False),
+                        defn,
+                        json.dumps(chars, ensure_ascii=False),
+                        disambig,
+                        vstatus,
+                        pstate,
+                        json.dumps(papers, ensure_ascii=False),
+                        json.dumps(entities, ensure_ascii=False),
+                        len(papers),
+                        len(entities),
+                        dom_div,
+                        amb,
+                        ALGO_VERSION,
+                        ts,
+                        cid,
+                    ),
+                )
+            else:
+                aliases = _merge_unique_list([], concept.get("aliases") or [])
+                acronyms = _merge_unique_list([], concept.get("acronym_expansions") or [])
+                disciplines = _merge_unique_list([], concept.get("disciplines") or [])
+                chars = _merge_unique_list([], concept.get("distinguishing_characteristics") or [])
+                papers = _merge_unique_list([], concept.get("supporting_papers") or [], limit=500)
+                entities = _merge_unique_list([], concept.get("source_entities") or [], limit=500)
+                dom_div = round(min(1.0, len(disciplines) / 4.0), 3)
+                conn.execute(
+                    """
+                    INSERT INTO canonical_concepts (
+                        canonical_id, preferred_name, normalized_key, aliases_json,
+                        acronym_expansions_json, disciplines_json, definition,
+                        distinguishing_chars_json, disambiguation_context,
+                        verification_status, processing_state, supporting_papers_json,
+                        source_entities_json, supporting_papers_count, source_entity_count,
+                        domain_diversity, ambiguity_score, consolidation_version,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        cid,
+                        concept["preferred_name"],
+                        concept["normalized_key"],
+                        json.dumps(aliases, ensure_ascii=False),
+                        json.dumps(acronyms, ensure_ascii=False),
+                        json.dumps(disciplines, ensure_ascii=False),
+                        (concept.get("definition") or "").strip(),
+                        json.dumps(chars, ensure_ascii=False),
+                        concept.get("disambiguation_context", ""),
+                        concept.get("verification_status", "candidate_available"),
+                        concept.get("processing_state", "candidate_available"),
+                        json.dumps(papers, ensure_ascii=False),
+                        json.dumps(entities, ensure_ascii=False),
+                        len(papers),
+                        len(entities),
+                        dom_div,
+                        float(concept.get("ambiguity_score", 0.0)),
+                        ALGO_VERSION,
+                        ts,
+                        ts,
+                    ),
+                )
+            conn.commit()
+            return cid
+        finally:
+            conn.close()
+
+    def _hydrate_canonical(self, row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "canonical_id": row["canonical_id"],
+            "preferred_name": row["preferred_name"],
+            "normalized_key": row["normalized_key"],
+            "aliases": _jloads(row["aliases_json"], []),
+            "acronym_expansions": _jloads(row["acronym_expansions_json"], []),
+            "disciplines": _jloads(row["disciplines_json"], []),
+            "definition": row["definition"],
+            "distinguishing_characteristics": _jloads(row["distinguishing_chars_json"], []),
+            "disambiguation_context": row["disambiguation_context"],
+            "verification_status": row["verification_status"],
+            "processing_state": row["processing_state"],
+            "supporting_papers": _jloads(row["supporting_papers_json"], []),
+            "source_entities": _jloads(row["source_entities_json"], []),
+            "supporting_papers_count": int(row["supporting_papers_count"]),
+            "source_entity_count": int(row["source_entity_count"]),
+            "domain_diversity": float(row["domain_diversity"]),
+            "ambiguity_score": float(row["ambiguity_score"]),
+            "consolidation_version": row["consolidation_version"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def get_canonical_by_key(self, normalized_key: str) -> list[dict[str, Any]]:
+        if not self.available():
+            return []
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                "SELECT * FROM canonical_concepts WHERE normalized_key = ?", (normalized_key,)
+            ).fetchall()
+            return [self._hydrate_canonical(r) for r in rows]
+        finally:
+            conn.close()
+
+    def get_canonical_by_id(self, canonical_id: str) -> dict[str, Any] | None:
+        if not self.available():
+            return None
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT * FROM canonical_concepts WHERE canonical_id = ?", (canonical_id,)
+            ).fetchone()
+            return self._hydrate_canonical(row) if row else None
+        finally:
+            conn.close()
+
+    def search_canonical_concepts(self, query: str, limit: int = 15) -> list[dict[str, Any]]:
+        if not self.available() or not query.strip():
+            return []
+        q = query.strip().lower()
+        like_q = f"%{q}%"
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT * FROM canonical_concepts
+                WHERE lower(preferred_name) LIKE ?
+                   OR normalized_key LIKE ?
+                   OR lower(aliases_json) LIKE ?
+                   OR lower(acronym_expansions_json) LIKE ?
+                   OR lower(definition) LIKE ?
+                ORDER BY
+                    CASE WHEN lower(preferred_name) = ? OR normalized_key = ? THEN 0
+                         WHEN lower(preferred_name) LIKE ? THEN 1
+                         ELSE 2 END,
+                    supporting_papers_count DESC,
+                    source_entity_count DESC
+                LIMIT ?
+                """,
+                (like_q, like_q, like_q, like_q, like_q, q, q, f"{q}%", limit),
+            ).fetchall()
+            return [self._hydrate_canonical(r) for r in rows]
+        finally:
+            conn.close()
+
+    def upsert_concept_sense(self, sense: dict[str, Any]) -> str:
+        sid = sense.get("sense_id") or stable_id(
+            "sense", f"{sense['normalized_term']}::{sense['canonical_id']}"
+        )
+        ts = now_iso()
+        conn = self._connect()
+        try:
+            existing = conn.execute(
+                "SELECT supporting_papers_json FROM concept_senses WHERE sense_id = ?", (sid,)
+            ).fetchone()
+            papers = _merge_unique_list(
+                _jloads(existing["supporting_papers_json"], []) if existing else [],
+                sense.get("supporting_papers") or [],
+            )
+            conn.execute(
+                """
+                INSERT INTO concept_senses (
+                    sense_id, term, normalized_term, canonical_id, discipline,
+                    mechanism_summary, inputs_outputs, governing_assumptions,
+                    related_terms_json, disambiguation_clues, supporting_papers_json,
+                    verification_status, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(sense_id) DO UPDATE SET
+                    discipline = excluded.discipline,
+                    mechanism_summary = CASE WHEN length(excluded.mechanism_summary) > length(concept_senses.mechanism_summary)
+                                             THEN excluded.mechanism_summary ELSE concept_senses.mechanism_summary END,
+                    inputs_outputs = COALESCE(NULLIF(excluded.inputs_outputs, ''), concept_senses.inputs_outputs),
+                    governing_assumptions = COALESCE(NULLIF(excluded.governing_assumptions, ''), concept_senses.governing_assumptions),
+                    related_terms_json = excluded.related_terms_json,
+                    disambiguation_clues = excluded.disambiguation_clues,
+                    supporting_papers_json = excluded.supporting_papers_json,
+                    verification_status = excluded.verification_status,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    sid,
+                    sense["term"],
+                    sense["normalized_term"],
+                    sense["canonical_id"],
+                    sense.get("discipline", ""),
+                    sense.get("mechanism_summary", ""),
+                    sense.get("inputs_outputs", ""),
+                    sense.get("governing_assumptions", ""),
+                    json.dumps(sense.get("related_terms") or [], ensure_ascii=False),
+                    json.dumps(sense.get("disambiguation_clues") or [], ensure_ascii=False),
+                    json.dumps(papers, ensure_ascii=False),
+                    sense.get("verification_status", "candidate_available"),
+                    ts,
+                ),
+            )
+            conn.commit()
+            return sid
+        finally:
+            conn.close()
+
+    def get_senses_for_term(self, normalized_term: str) -> list[dict[str, Any]]:
+        if not self.available():
+            return []
+        t = normalized_term.strip().lower()
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT s.*, c.preferred_name, c.definition AS canonical_definition,
+                       c.disciplines_json, c.supporting_papers_count, c.ambiguity_score
+                FROM concept_senses s
+                JOIN canonical_concepts c ON c.canonical_id = s.canonical_id
+                WHERE s.normalized_term = ? OR lower(s.term) = ?
+                ORDER BY c.supporting_papers_count DESC, s.sense_id ASC
+                """,
+                (t, t),
+            ).fetchall()
+            out = []
+            for r in rows:
+                out.append(
+                    {
+                        "sense_id": r["sense_id"],
+                        "term": r["term"],
+                        "normalized_term": r["normalized_term"],
+                        "canonical_id": r["canonical_id"],
+                        "preferred_name": r["preferred_name"],
+                        "discipline": r["discipline"],
+                        "mechanism_summary": r["mechanism_summary"],
+                        "canonical_definition": r["canonical_definition"],
+                        "inputs_outputs": r["inputs_outputs"],
+                        "governing_assumptions": r["governing_assumptions"],
+                        "related_terms": _jloads(r["related_terms_json"], []),
+                        "disambiguation_clues": _jloads(r["disambiguation_clues"], []),
+                        "supporting_papers": _jloads(r["supporting_papers_json"], []),
+                        "supporting_papers_count": int(r["supporting_papers_count"]),
+                        "verification_status": r["verification_status"],
+                    }
+                )
+            return out
+        finally:
+            conn.close()
+
+    def upsert_concept_assignment(self, assignment: dict[str, Any]) -> str:
+        rel_type = assignment.get("relation_type", "INSTANCE_OF")
+        aid = assignment.get("assignment_id") or stable_id(
+            "asgn",
+            f"{assignment['source_concept_name']}::{rel_type}::{assignment['canonical_id']}",
+        )
+        ts = now_iso()
+        conn = self._connect()
+        try:
+            existing = conn.execute(
+                "SELECT evidence_papers_json FROM concept_assignments WHERE assignment_id = ?",
+                (aid,),
+            ).fetchone()
+            papers = _merge_unique_list(
+                _jloads(existing["evidence_papers_json"], []) if existing else [],
+                assignment.get("evidence_papers") or [],
+            )
+            conn.execute(
+                """
+                INSERT INTO concept_assignments (
+                    assignment_id, source_concept_name, normalized_source_name, canonical_id,
+                    sense_id, relation_type, confidence, match_method, evidence_papers_json,
+                    reversible_active, creation_method, verification_status,
+                    consolidation_version, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(assignment_id) DO UPDATE SET
+                    sense_id = COALESCE(NULLIF(excluded.sense_id, ''), concept_assignments.sense_id),
+                    confidence = MAX(concept_assignments.confidence, excluded.confidence),
+                    evidence_papers_json = excluded.evidence_papers_json,
+                    reversible_active = excluded.reversible_active,
+                    verification_status = excluded.verification_status,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    aid,
+                    assignment["source_concept_name"],
+                    assignment["normalized_source_name"],
+                    assignment["canonical_id"],
+                    assignment.get("sense_id", ""),
+                    rel_type,
+                    float(assignment.get("confidence", 0.5)),
+                    assignment.get("match_method", "normalized_exact"),
+                    json.dumps(papers, ensure_ascii=False),
+                    1 if assignment.get("reversible_active", True) else 0,
+                    assignment.get("creation_method", "semantic_candidate"),
+                    assignment.get("verification_status", "candidate_available"),
+                    ALGO_VERSION,
+                    ts,
+                    ts,
+                ),
+            )
+            conn.commit()
+            return aid
+        finally:
+            conn.close()
+
+    def revert_concept_assignment(self, assignment_id: str) -> bool:
+        """Reversibly deactivate a canonical assignment without deleting audit history."""
+        conn = self._connect()
+        try:
+            cur = conn.execute(
+                "UPDATE concept_assignments SET reversible_active = 0, verification_status = 'rejected', updated_at = ? WHERE assignment_id = ?",
+                (now_iso(), assignment_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+        finally:
+            conn.close()
+
+    def get_assignments_for_source(self, source_concept_name: str) -> list[dict[str, Any]]:
+        if not self.available():
+            return []
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT a.*, c.preferred_name, c.definition, c.disciplines_json
+                FROM concept_assignments a
+                JOIN canonical_concepts c ON c.canonical_id = a.canonical_id
+                WHERE a.reversible_active = 1
+                  AND (a.source_concept_name = ? OR a.normalized_source_name = ?)
+                ORDER BY a.confidence DESC
+                """,
+                (source_concept_name, source_concept_name.strip().lower()),
+            ).fetchall()
+            return [
+                {
+                    "assignment_id": r["assignment_id"],
+                    "source_concept_name": r["source_concept_name"],
+                    "canonical_id": r["canonical_id"],
+                    "preferred_name": r["preferred_name"],
+                    "definition": r["definition"],
+                    "disciplines": _jloads(r["disciplines_json"], []),
+                    "sense_id": r["sense_id"],
+                    "relation_type": r["relation_type"],
+                    "confidence": float(r["confidence"]),
+                    "match_method": r["match_method"],
+                    "evidence_papers": _jloads(r["evidence_papers_json"], []),
+                    "creation_method": r["creation_method"],
+                    "verification_status": r["verification_status"],
+                }
+                for r in rows
+            ]
+        finally:
+            conn.close()
+
+    # ── Scientific Primitives & Formal Mechanisms ────────────────────────────
+
+    def upsert_primitive(self, prim: dict[str, Any]) -> str:
+        pid = prim.get("primitive_id") or stable_id("prim", prim["name"])
+        conn = self._connect()
+        try:
+            conn.execute(
+                """
+                INSERT INTO scientific_primitives (
+                    primitive_id, name, category, description, input_signature,
+                    output_signature, invariants_json, formal_template, is_seed,
+                    version, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(primitive_id) DO UPDATE SET
+                    name = excluded.name,
+                    category = excluded.category,
+                    description = excluded.description,
+                    input_signature = excluded.input_signature,
+                    output_signature = excluded.output_signature,
+                    invariants_json = excluded.invariants_json,
+                    formal_template = excluded.formal_template,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    pid,
+                    prim["name"],
+                    prim.get("category", ""),
+                    prim.get("description", ""),
+                    prim.get("input_signature", ""),
+                    prim.get("output_signature", ""),
+                    json.dumps(prim.get("invariants") or [], ensure_ascii=False),
+                    prim.get("formal_template", ""),
+                    1 if prim.get("is_seed", True) else 0,
+                    prim.get("version", ALGO_VERSION),
+                    now_iso(),
+                ),
+            )
+            conn.commit()
+            return pid
+        finally:
+            conn.close()
+
+    def list_primitives(self) -> list[dict[str, Any]]:
+        if not self.available():
+            return []
+        conn = self._connect()
+        try:
+            rows = conn.execute("SELECT * FROM scientific_primitives ORDER BY is_seed DESC, name ASC").fetchall()
+            return [
+                {
+                    "primitive_id": r["primitive_id"],
+                    "name": r["name"],
+                    "category": r["category"],
+                    "description": r["description"],
+                    "input_signature": r["input_signature"],
+                    "output_signature": r["output_signature"],
+                    "invariants": _jloads(r["invariants_json"], []),
+                    "formal_template": r["formal_template"],
+                    "is_seed": bool(r["is_seed"]),
+                    "version": r["version"],
+                }
+                for r in rows
+            ]
+        finally:
+            conn.close()
+
+    def upsert_mechanism(self, mech: dict[str, Any]) -> str:
+        mid = mech.get("mechanism_id") or stable_id("mech", mech["name"])
+        ts = now_iso()
+        conn = self._connect()
+        try:
+            existing = conn.execute(
+                "SELECT * FROM formal_mechanisms WHERE mechanism_id = ?", (mid,)
+            ).fetchone()
+            if existing:
+                aliases = _merge_unique_list(_jloads(existing["aliases_json"], []), mech.get("aliases") or [])
+                domains = _merge_unique_list(_jloads(existing["applicable_domains_json"], []), mech.get("applicable_domains") or [])
+                src_ent = _merge_unique_list(_jloads(existing["source_entities_json"], []), mech.get("source_entities") or [])
+                src_psg = _merge_unique_list(_jloads(existing["source_passages_json"], []), mech.get("source_passages") or [])
+                cand_eq = _merge_unique_list(_jloads(existing["candidate_equivalences_json"], []), mech.get("candidate_equivalences") or [])
+                lims = _merge_unique_list(_jloads(existing["known_limitations_json"], []), mech.get("known_limitations") or [])
+                impls = _merge_unique_list(_jloads(existing["implementation_refs_json"], []), mech.get("implementation_references") or [])
+                assumptions = _merge_unique_list(_jloads(existing["assumptions_json"], []), mech.get("assumptions") or [])
+                invariants = _merge_unique_list(_jloads(existing["invariants_json"], []), mech.get("invariants") or [])
+                equations = _merge_unique_list(_jloads(existing["equations_json"], []), mech.get("equations") or [])
+                conn.execute(
+                    """
+                    UPDATE formal_mechanisms SET
+                        name = ?, aliases_json = ?, description = ?,
+                        canonical_concept_id = COALESCE(NULLIF(?, ''), canonical_concept_id),
+                        input_types_json = ?, output_types_json = ?, parameters_json = ?,
+                        equations_json = ?, assumptions_json = ?, constraints_json = ?,
+                        invariants_json = ?, computational_ops_json = ?, composition_graph_json = ?,
+                        complexity = COALESCE(NULLIF(?, ''), complexity),
+                        applicable_domains_json = ?, source_entities_json = ?,
+                        source_passages_json = ?, candidate_equivalences_json = ?,
+                        known_limitations_json = ?, verification_status = ?,
+                        implementation_refs_json = ?, fundamentality_score = ?,
+                        version = ?, updated_at = ?
+                    WHERE mechanism_id = ?
+                    """,
+                    (
+                        mech.get("name") or existing["name"],
+                        json.dumps(aliases, ensure_ascii=False),
+                        mech.get("description") or existing["description"],
+                        mech.get("canonical_concept_id", ""),
+                        json.dumps(mech.get("input_types") or _jloads(existing["input_types_json"], []), ensure_ascii=False),
+                        json.dumps(mech.get("output_types") or _jloads(existing["output_types_json"], []), ensure_ascii=False),
+                        json.dumps(mech.get("parameters") or _jloads(existing["parameters_json"], []), ensure_ascii=False),
+                        json.dumps(equations, ensure_ascii=False),
+                        json.dumps(assumptions, ensure_ascii=False),
+                        json.dumps(mech.get("constraints") or _jloads(existing["constraints_json"], []), ensure_ascii=False),
+                        json.dumps(invariants, ensure_ascii=False),
+                        json.dumps(mech.get("computational_operations") or _jloads(existing["computational_ops_json"], []), ensure_ascii=False),
+                        json.dumps(mech.get("composition_graph") or _jloads(existing["composition_graph_json"], {}), ensure_ascii=False),
+                        mech.get("complexity", ""),
+                        json.dumps(domains, ensure_ascii=False),
+                        json.dumps(src_ent, ensure_ascii=False),
+                        json.dumps(src_psg, ensure_ascii=False),
+                        json.dumps(cand_eq, ensure_ascii=False),
+                        json.dumps(lims, ensure_ascii=False),
+                        mech.get("verification_status") or existing["verification_status"],
+                        json.dumps(impls, ensure_ascii=False),
+                        float(mech.get("fundamentality_score", existing["fundamentality_score"])),
+                        mech.get("version", ALGO_VERSION),
+                        ts,
+                        mid,
+                    ),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO formal_mechanisms (
+                        mechanism_id, name, aliases_json, description, canonical_concept_id,
+                        input_types_json, output_types_json, parameters_json, equations_json,
+                        assumptions_json, constraints_json, invariants_json,
+                        computational_ops_json, composition_graph_json, complexity,
+                        applicable_domains_json, source_entities_json, source_passages_json,
+                        candidate_equivalences_json, known_limitations_json,
+                        verification_status, implementation_refs_json,
+                        fundamentality_score, version, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        mid,
+                        mech["name"],
+                        json.dumps(mech.get("aliases") or [], ensure_ascii=False),
+                        mech.get("description", ""),
+                        mech.get("canonical_concept_id", ""),
+                        json.dumps(mech.get("input_types") or [], ensure_ascii=False),
+                        json.dumps(mech.get("output_types") or [], ensure_ascii=False),
+                        json.dumps(mech.get("parameters") or [], ensure_ascii=False),
+                        json.dumps(mech.get("equations") or [], ensure_ascii=False),
+                        json.dumps(mech.get("assumptions") or [], ensure_ascii=False),
+                        json.dumps(mech.get("constraints") or [], ensure_ascii=False),
+                        json.dumps(mech.get("invariants") or [], ensure_ascii=False),
+                        json.dumps(mech.get("computational_operations") or [], ensure_ascii=False),
+                        json.dumps(mech.get("composition_graph") or {}, ensure_ascii=False),
+                        mech.get("complexity", ""),
+                        json.dumps(mech.get("applicable_domains") or [], ensure_ascii=False),
+                        json.dumps(mech.get("source_entities") or [], ensure_ascii=False),
+                        json.dumps(mech.get("source_passages") or [], ensure_ascii=False),
+                        json.dumps(mech.get("candidate_equivalences") or [], ensure_ascii=False),
+                        json.dumps(mech.get("known_limitations") or [], ensure_ascii=False),
+                        mech.get("verification_status", "candidate_available"),
+                        json.dumps(mech.get("implementation_references") or [], ensure_ascii=False),
+                        float(mech.get("fundamentality_score", 0.0)),
+                        mech.get("version", ALGO_VERSION),
+                        ts,
+                        ts,
+                    ),
+                )
+            conn.commit()
+            return mid
+        finally:
+            conn.close()
+
+    def _hydrate_mechanism(self, row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "mechanism_id": row["mechanism_id"],
+            "name": row["name"],
+            "aliases": _jloads(row["aliases_json"], []),
+            "description": row["description"],
+            "canonical_concept_id": row["canonical_concept_id"],
+            "input_types": _jloads(row["input_types_json"], []),
+            "output_types": _jloads(row["output_types_json"], []),
+            "parameters": _jloads(row["parameters_json"], []),
+            "equations": _jloads(row["equations_json"], []),
+            "assumptions": _jloads(row["assumptions_json"], []),
+            "constraints": _jloads(row["constraints_json"], []),
+            "invariants": _jloads(row["invariants_json"], []),
+            "computational_operations": _jloads(row["computational_ops_json"], []),
+            "composition_graph": _jloads(row["composition_graph_json"], {}),
+            "complexity": row["complexity"],
+            "applicable_domains": _jloads(row["applicable_domains_json"], []),
+            "source_entities": _jloads(row["source_entities_json"], []),
+            "source_passages": _jloads(row["source_passages_json"], []),
+            "candidate_equivalences": _jloads(row["candidate_equivalences_json"], []),
+            "known_limitations": _jloads(row["known_limitations_json"], []),
+            "verification_status": row["verification_status"],
+            "implementation_references": _jloads(row["implementation_refs_json"], []),
+            "fundamentality_score": float(row["fundamentality_score"]),
+            "version": row["version"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def get_mechanism(self, mechanism_id_or_name: str) -> dict[str, Any] | None:
+        if not self.available() or not mechanism_id_or_name.strip():
+            return None
+        q = mechanism_id_or_name.strip()
+        ql = q.lower()
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                """
+                SELECT * FROM formal_mechanisms
+                WHERE mechanism_id = ?
+                   OR lower(name) = ?
+                   OR lower(aliases_json) LIKE ?
+                ORDER BY CASE WHEN mechanism_id = ? OR lower(name) = ? THEN 0 ELSE 1 END,
+                         fundamentality_score DESC
+                LIMIT 1
+                """,
+                (q, ql, f'%"{ql}"%', q, ql),
+            ).fetchone()
+            if not row:
+                row = conn.execute(
+                    """
+                    SELECT * FROM formal_mechanisms
+                    WHERE lower(name) LIKE ? OR lower(aliases_json) LIKE ?
+                    ORDER BY fundamentality_score DESC LIMIT 1
+                    """,
+                    (f"%{ql}%", f"%{ql}%"),
+                ).fetchone()
+            return self._hydrate_mechanism(row) if row else None
+        finally:
+            conn.close()
+
+    def search_mechanisms(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
+        if not self.available():
+            return []
+        tokens = [t.lower() for t in (query or "").replace("-", " ").split() if len(t) >= 2]
+        conn = self._connect()
+        try:
+            rows = conn.execute("SELECT * FROM formal_mechanisms").fetchall()
+            scored: list[tuple[float, dict[str, Any]]] = []
+            ql = (query or "").strip().lower()
+            for r in rows:
+                m = self._hydrate_mechanism(r)
+                blob = " ".join(
+                    [
+                        m["name"],
+                        " ".join(m["aliases"]),
+                        m["description"],
+                        " ".join(m["applicable_domains"]),
+                        " ".join(m["equations"]),
+                        " ".join(m["computational_operations"]),
+                        " ".join(m["invariants"]),
+                    ]
+                ).lower()
+                if not tokens:
+                    score = m["fundamentality_score"] + 0.1
+                else:
+                    hits = sum(1 for t in tokens if t in blob)
+                    if hits == 0:
+                        continue
+                    phrase_bonus = 2.0 if ql and ql in blob else 0.0
+                    name_bonus = 1.5 if ql and (ql in m["name"].lower() or any(ql in a.lower() for a in m["aliases"])) else 0.0
+                    score = (hits / len(tokens)) * 3.0 + phrase_bonus + name_bonus + m["fundamentality_score"]
+                m["retrieval_score"] = round(score, 3)
+                scored.append((score, m))
+            scored.sort(key=lambda x: x[0], reverse=True)
+            return [m for _, m in scored[:limit]]
+        finally:
+            conn.close()
+
+    # ── Math Expressions ─────────────────────────────────────────────────────
+
+    def upsert_math_expression(self, expr: dict[str, Any]) -> str:
+        eid = expr.get("expr_id") or stable_id(
+            "expr", f"{expr.get('mechanism_id', '')}::{expr['raw_latex']}"
+        )
+        conn = self._connect()
+        try:
+            conn.execute(
+                """
+                INSERT INTO math_expressions (
+                    expr_id, mechanism_id, source_paper_hash, raw_latex,
+                    normalized_expr, canonical_sympy, free_variables_json,
+                    bound_variables_json, alpha_signature, domain_assumptions_json,
+                    parse_status, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(expr_id) DO UPDATE SET
+                    normalized_expr = excluded.normalized_expr,
+                    canonical_sympy = excluded.canonical_sympy,
+                    free_variables_json = excluded.free_variables_json,
+                    bound_variables_json = excluded.bound_variables_json,
+                    alpha_signature = excluded.alpha_signature,
+                    domain_assumptions_json = excluded.domain_assumptions_json,
+                    parse_status = excluded.parse_status
+                """,
+                (
+                    eid,
+                    expr.get("mechanism_id", ""),
+                    expr.get("source_paper_hash", ""),
+                    expr["raw_latex"],
+                    expr.get("normalized_expr", ""),
+                    expr.get("canonical_sympy", ""),
+                    json.dumps(expr.get("free_variables") or [], ensure_ascii=False),
+                    json.dumps(expr.get("bound_variables") or [], ensure_ascii=False),
+                    expr.get("alpha_signature", ""),
+                    json.dumps(expr.get("domain_assumptions") or [], ensure_ascii=False),
+                    expr.get("parse_status", "unparsed"),
+                    now_iso(),
+                ),
+            )
+            conn.commit()
+            return eid
+        finally:
+            conn.close()
+
+    def get_expressions_for_mechanism(self, mechanism_id: str) -> list[dict[str, Any]]:
+        if not self.available():
+            return []
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                "SELECT * FROM math_expressions WHERE mechanism_id = ?", (mechanism_id,)
+            ).fetchall()
+            return [
+                {
+                    "expr_id": r["expr_id"],
+                    "mechanism_id": r["mechanism_id"],
+                    "source_paper_hash": r["source_paper_hash"],
+                    "raw_latex": r["raw_latex"],
+                    "normalized_expr": r["normalized_expr"],
+                    "canonical_sympy": r["canonical_sympy"],
+                    "free_variables": _jloads(r["free_variables_json"], []),
+                    "bound_variables": _jloads(r["bound_variables_json"], []),
+                    "alpha_signature": r["alpha_signature"],
+                    "domain_assumptions": _jloads(r["domain_assumptions_json"], []),
+                    "parse_status": r["parse_status"],
+                }
+                for r in rows
+            ]
+        finally:
+            conn.close()
+
+    # ── Scientific Relationships (G_4) ───────────────────────────────────────
+
+    def upsert_relationship(self, rel: dict[str, Any]) -> str:
+        rtype = rel["rel_type"].upper()
+        if rtype not in SCIENTIFIC_RELATIONSHIP_TYPES:
+            raise ValueError(f"Unsupported scientific relationship type: {rtype}")
+        cmethod = rel.get("creation_method", "semantic_candidate")
+        if cmethod not in RELATIONSHIP_CREATION_METHODS:
+            cmethod = "semantic_candidate"
+        rid = rel.get("rel_id") or stable_id(
+            "srel", f"{rel['source_type']}:{rel['source_id']}::{rtype}::{rel['target_type']}:{rel['target_id']}"
+        )
+        ts = now_iso()
+        conn = self._connect()
+        try:
+            existing = conn.execute(
+                "SELECT supporting_papers_json, supporting_passages_json FROM scientific_relationships WHERE rel_id = ?",
+                (rid,),
+            ).fetchone()
+            papers = _merge_unique_list(
+                _jloads(existing["supporting_papers_json"], []) if existing else [],
+                rel.get("supporting_papers") or [],
+            )
+            passages = _merge_unique_list(
+                _jloads(existing["supporting_passages_json"], []) if existing else [],
+                rel.get("supporting_passages") or [],
+            )
+            conn.execute(
+                """
+                INSERT INTO scientific_relationships (
+                    rel_id, rel_type, source_type, source_id, target_type, target_id,
+                    supporting_papers_json, supporting_passages_json, conditions_json,
+                    variable_mapping_json, parameter_mapping_json, preserved_invariants_json,
+                    failure_conditions_json, derivation, creation_method,
+                    verification_status, verification_method, consolidation_version,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(rel_id) DO UPDATE SET
+                    supporting_papers_json = excluded.supporting_papers_json,
+                    supporting_passages_json = excluded.supporting_passages_json,
+                    conditions_json = excluded.conditions_json,
+                    variable_mapping_json = excluded.variable_mapping_json,
+                    parameter_mapping_json = excluded.parameter_mapping_json,
+                    preserved_invariants_json = excluded.preserved_invariants_json,
+                    failure_conditions_json = excluded.failure_conditions_json,
+                    derivation = excluded.derivation,
+                    creation_method = excluded.creation_method,
+                    verification_status = excluded.verification_status,
+                    verification_method = excluded.verification_method,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    rid,
+                    rtype,
+                    rel["source_type"],
+                    rel["source_id"],
+                    rel["target_type"],
+                    rel["target_id"],
+                    json.dumps(papers, ensure_ascii=False),
+                    json.dumps(passages, ensure_ascii=False),
+                    json.dumps(rel.get("conditions") or [], ensure_ascii=False),
+                    json.dumps(rel.get("variable_mapping") or {}, ensure_ascii=False),
+                    json.dumps(rel.get("parameter_mapping") or {}, ensure_ascii=False),
+                    json.dumps(rel.get("preserved_invariants") or [], ensure_ascii=False),
+                    json.dumps(rel.get("failure_conditions") or [], ensure_ascii=False),
+                    rel.get("derivation", ""),
+                    cmethod,
+                    rel.get("verification_status", "candidate_available"),
+                    rel.get("verification_method", ""),
+                    ALGO_VERSION,
+                    ts,
+                    ts,
+                ),
+            )
+            conn.commit()
+            return rid
+        finally:
+            conn.close()
+
+    def _hydrate_relationship(self, r: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "rel_id": r["rel_id"],
+            "rel_type": r["rel_type"],
+            "source_type": r["source_type"],
+            "source_id": r["source_id"],
+            "target_type": r["target_type"],
+            "target_id": r["target_id"],
+            "supporting_papers": _jloads(r["supporting_papers_json"], []),
+            "supporting_passages": _jloads(r["supporting_passages_json"], []),
+            "conditions": _jloads(r["conditions_json"], []),
+            "variable_mapping": _jloads(r["variable_mapping_json"], {}),
+            "parameter_mapping": _jloads(r["parameter_mapping_json"], {}),
+            "preserved_invariants": _jloads(r["preserved_invariants_json"], []),
+            "failure_conditions": _jloads(r["failure_conditions_json"], []),
+            "derivation": r["derivation"],
+            "creation_method": r["creation_method"],
+            "verification_status": r["verification_status"],
+            "verification_method": r["verification_method"],
+            "consolidation_version": r["consolidation_version"],
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
+
+    def get_relationships(
+        self,
+        *,
+        entity_id: str | None = None,
+        rel_types: list[str] | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        if not self.available():
+            return []
+        clauses = []
+        params: list[Any] = []
+        if entity_id:
+            clauses.append("(source_id = ? OR target_id = ?)")
+            params.extend([entity_id, entity_id])
+        if rel_types:
+            placeholders = ",".join("?" for _ in rel_types)
+            clauses.append(f"rel_type IN ({placeholders})")
+            params.extend([r.upper() for r in rel_types])
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(limit)
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                f"SELECT * FROM scientific_relationships {where} ORDER BY verification_status DESC, updated_at DESC LIMIT ?",
+                params,
+            ).fetchall()
+            return [self._hydrate_relationship(r) for r in rows]
+        finally:
+            conn.close()
+
+    # ── Epistemic Classifications ────────────────────────────────────────────
+
+    def upsert_epistemic(self, item: dict[str, Any]) -> str:
+        iid = item.get("item_id") or stable_id(
+            "epi", f"{item['paper_hash']}::{item['entity_type']}::{item['entity_name']}"
+        )
+        conn = self._connect()
+        try:
+            conn.execute(
+                """
+                INSERT INTO epistemic_classifications (
+                    item_id, paper_hash, entity_type, entity_name, epistemic_class,
+                    proof_status, document_type, warning, rationale, classified_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(item_id) DO UPDATE SET
+                    epistemic_class = excluded.epistemic_class,
+                    proof_status = excluded.proof_status,
+                    document_type = excluded.document_type,
+                    warning = excluded.warning,
+                    rationale = excluded.rationale,
+                    classified_at = excluded.classified_at
+                """,
+                (
+                    iid,
+                    item["paper_hash"],
+                    item["entity_type"],
+                    item["entity_name"],
+                    item["epistemic_class"],
+                    item.get("proof_status", "unverified"),
+                    item.get("document_type", "unknown_document"),
+                    item.get("warning") or "",
+                    item.get("rationale", ""),
+                    now_iso(),
+                ),
+            )
+            conn.commit()
+            return iid
+        finally:
+            conn.close()
+
+    def get_epistemic_for_entities(self, entity_names: list[str]) -> dict[str, dict[str, Any]]:
+        if not self.available() or not entity_names:
+            return {}
+        unique = list(dict.fromkeys(entity_names))
+        placeholders = ",".join("?" for _ in unique)
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                f"SELECT * FROM epistemic_classifications WHERE entity_name IN ({placeholders})",
+                unique,
+            ).fetchall()
+            return {r["entity_name"]: dict(r) for r in rows}
+        finally:
+            conn.close()
+
+    # ── Coverage & Completeness Accounting (Section 18) ──────────────────────
+
+    def get_coverage_stats(self, *, total_source_papers: int | None = None) -> dict[str, Any]:
+        if not self.available():
+            return {
+                "available": False,
+                "control": self.get_control(),
+            }
+        conn = self._connect()
+        try:
+            ctrl = self.get_control()
+
+            ckpt_rows = conn.execute(
+                "SELECT status, COUNT(*) AS cnt FROM paper_checkpoints GROUP BY status"
+            ).fetchall()
+            ckpt_counts = {r["status"]: int(r["cnt"]) for r in ckpt_rows}
+            completed_papers = ckpt_counts.get("completed", 0)
+            failed_papers = ckpt_counts.get("failed", 0)
+            pending_papers = ckpt_counts.get("pending", 0)
+
+            prov_rows = conn.execute(
+                "SELECT verification_status, COUNT(*) AS cnt FROM provenance_records GROUP BY verification_status"
+            ).fetchall()
+            prov_counts = {r["verification_status"]: int(r["cnt"]) for r in prov_rows}
+            prov_total = sum(prov_counts.values())
+            prov_verified = prov_counts.get("source_verified", 0) + prov_counts.get("source_available", 0)
+            prov_unresolved = prov_total - prov_verified
+
+            cc_total = conn.execute("SELECT COUNT(*) FROM canonical_concepts").fetchone()[0]
+            cc_ambiguous = conn.execute(
+                "SELECT COUNT(*) FROM canonical_concepts WHERE ambiguity_score >= 0.4"
+            ).fetchone()[0]
+            senses_total = conn.execute("SELECT COUNT(*) FROM concept_senses").fetchone()[0]
+            ambiguous_terms = conn.execute(
+                "SELECT COUNT(*) FROM (SELECT normalized_term FROM concept_senses GROUP BY normalized_term HAVING COUNT(*) > 1)"
+            ).fetchone()[0]
+            asgn_active = conn.execute(
+                "SELECT COUNT(*) FROM concept_assignments WHERE reversible_active = 1"
+            ).fetchone()[0]
+            asgn_candidates = conn.execute(
+                "SELECT COUNT(*) FROM concept_assignments WHERE reversible_active = 1 AND relation_type = 'CANDIDATE_SAME_AS'"
+            ).fetchone()[0]
+
+            prim_total = conn.execute("SELECT COUNT(*) FROM scientific_primitives").fetchone()[0]
+            mech_total = conn.execute("SELECT COUNT(*) FROM formal_mechanisms").fetchone()[0]
+            expr_total = conn.execute("SELECT COUNT(*) FROM math_expressions").fetchone()[0]
+            expr_parsed = conn.execute(
+                "SELECT COUNT(*) FROM math_expressions WHERE parse_status = 'parsed'"
+            ).fetchone()[0]
+
+            rel_total = conn.execute("SELECT COUNT(*) FROM scientific_relationships").fetchone()[0]
+            eq_types = (
+                "MATHEMATICALLY_EQUIVALENT_TO",
+                "FUNCTIONALLY_EQUIVALENT_TO",
+                "STRUCTURALLY_ANALOGOUS_TO",
+                "SPECIAL_CASE_OF",
+                "APPROXIMATES_UNDER",
+            )
+            placeholders = ",".join("?" for _ in eq_types)
+            eq_verified = conn.execute(
+                f"SELECT COUNT(*) FROM scientific_relationships WHERE rel_type IN ({placeholders}) AND creation_method IN ('symbolically_verified', 'computationally_tested', 'human_reviewed')",
+                eq_types,
+            ).fetchone()[0]
+            eq_candidate = conn.execute(
+                f"SELECT COUNT(*) FROM scientific_relationships WHERE rel_type IN ({placeholders}) AND creation_method NOT IN ('symbolically_verified', 'computationally_tested', 'human_reviewed')",
+                eq_types,
+            ).fetchone()[0]
+            epist_total = conn.execute("SELECT COUNT(*) FROM epistemic_classifications").fetchone()[0]
+            epist_warnings = conn.execute(
+                "SELECT COUNT(*) FROM epistemic_classifications WHERE warning <> ''"
+            ).fetchone()[0]
+
+            awaiting = (
+                max(0, int(total_source_papers) - completed_papers)
+                if total_source_papers is not None
+                else pending_papers
+            )
+
+            return {
+                "available": True,
+                "db_path": str(self.db_path),
+                "schema_version": SCHEMA_VERSION,
+                "algo_version": ALGO_VERSION,
+                "control": ctrl,
+                "papers": {
+                    "consolidated": completed_papers,
+                    "awaiting_consolidation": awaiting,
+                    "pending_queue": pending_papers,
+                    "failed": failed_papers,
+                    "by_status": ckpt_counts,
+                    "total_source_papers": total_source_papers,
+                    "coverage_pct": (
+                        round((completed_papers / total_source_papers) * 100.0, 2)
+                        if total_source_papers and total_source_papers > 0
+                        else 0.0
+                    ),
+                },
+                "provenance": {
+                    "audited_total": prov_total,
+                    "source_verified_or_available": prov_verified,
+                    "unresolved_provenance": prov_unresolved,
+                    "coverage_pct": round((prov_verified / prov_total) * 100.0, 2) if prov_total else 0.0,
+                    "by_status": prov_counts,
+                },
+                "concepts": {
+                    "canonical_concepts": int(cc_total),
+                    "ambiguous_concepts": int(cc_ambiguous),
+                    "ambiguous_terms_with_multiple_senses": int(ambiguous_terms),
+                    "concept_senses": int(senses_total),
+                    "active_assignments": int(asgn_active),
+                    "candidate_duplicate_concepts": int(asgn_candidates),
+                },
+                "mechanisms": {
+                    "scientific_primitives": int(prim_total),
+                    "formal_mechanisms": int(mech_total),
+                    "math_expressions_total": int(expr_total),
+                    "math_expressions_parsed": int(expr_parsed),
+                },
+                "relationships": {
+                    "total_derived_relationships": int(rel_total),
+                    "verified_equivalences": int(eq_verified),
+                    "candidate_equivalences": int(eq_candidate),
+                },
+                "epistemics": {
+                    "classified_entities": int(epist_total),
+                    "flagged_epistemic_warnings": int(epist_warnings),
+                },
+                "recent_activity": self.get_recent_activity(limit=12),
+            }
+        finally:
+            conn.close()
+
+    def inspect_unresolved(self, limit: int = 25) -> dict[str, Any]:
+        """Return candidate duplicate concepts, ambiguous senses, and candidate equivalences for inspection."""
+        if not self.available():
+            return {"candidate_duplicates": [], "ambiguous_terms": [], "candidate_equivalences": []}
+        conn = self._connect()
+        try:
+            cands = conn.execute(
+                """
+                SELECT a.assignment_id, a.source_concept_name, a.relation_type, a.confidence,
+                       a.match_method, c.canonical_id, c.preferred_name
+                FROM concept_assignments a
+                JOIN canonical_concepts c ON c.canonical_id = a.canonical_id
+                WHERE a.reversible_active = 1 AND a.relation_type = 'CANDIDATE_SAME_AS'
+                ORDER BY a.confidence DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+
+            amb_terms_rows = conn.execute(
+                """
+                SELECT normalized_term, COUNT(*) AS sense_count
+                FROM concept_senses
+                GROUP BY normalized_term
+                HAVING COUNT(*) > 1
+                ORDER BY sense_count DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            amb_terms = []
+            for r in amb_terms_rows:
+                senses = self.get_senses_for_term(r["normalized_term"])
+                amb_terms.append(
+                    {
+                        "term": r["normalized_term"],
+                        "sense_count": int(r["sense_count"]),
+                        "senses": [
+                            {
+                                "sense_id": s["sense_id"],
+                                "preferred_name": s["preferred_name"],
+                                "discipline": s["discipline"],
+                            }
+                            for s in senses
+                        ],
+                    }
+                )
+
+            eq_rows = conn.execute(
+                """
+                SELECT * FROM scientific_relationships
+                WHERE rel_type IN (
+                    'MATHEMATICALLY_EQUIVALENT_TO', 'FUNCTIONALLY_EQUIVALENT_TO',
+                    'STRUCTURALLY_ANALOGOUS_TO', 'SPECIAL_CASE_OF', 'APPROXIMATES_UNDER'
+                )
+                ORDER BY verification_status DESC, updated_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+
+            return {
+                "candidate_duplicates": [dict(r) for r in cands],
+                "ambiguous_terms": amb_terms,
+                "equivalences": [self._hydrate_relationship(r) for r in eq_rows],
+            }
+        finally:
+            conn.close()

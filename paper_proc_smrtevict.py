@@ -405,42 +405,48 @@ def provision_ollama(verbose: bool = False) -> bool:
 # ══════════════════════════════════════════════════════════════════════════════
 PROMPTS = {
     "summary": textwrap.dedent("""\
-        Write a comprehensive, well-structured summary of this AI/ML research paper.
-        Your summary must cover ALL of the following:
-          1. Motivation & Problem Statement — what gap does this address?
-          2. Core Methodology — how does the approach work at a high level?
+        Write a comprehensive, well-structured scientific summary of this document.
+        Start with a brief Bibliographic Identity header (only fields present in the source; mark missing fields as 'not_present_in_source'):
+          - Canonical Title, Authors, Publication Date, DOI / arXiv ID, Venue, Document Type (research_paper | survey_or_review | technical_specification | supplementary_or_slides | news_or_digest | unknown).
+        Your summary must cover ALL of the following (mark any category genuinely absent from the source as 'Not present in source' rather than fabricating):
+          1. Motivation & Problem Statement — what scientific gap does this address?
+          2. Core Methodology & Formal Mechanisms — how does the approach work, including governing assumptions and constraints?
           3. Key Contributions — what is genuinely novel?
-          4. Experimental Setup & Results — benchmarks, datasets, metrics, numbers
-          5. Limitations & Failure Modes — where does the approach break down?
+          4. Experimental Setup, Baselines & Quantitative Results — benchmarks, datasets, metrics, numbers, and any negative findings.
+          5. Limitations & Failure Modes — where does the approach break down or fail?
           6. Significance — how does this advance the field?
         Be thorough and precise. Use section headers."""),
     "logic": textwrap.dedent("""\
-        Refactor the paper's core insights using rigorous symbolic logic and formal notation.
+        Refactor the document's core scientific content using rigorous symbolic logic and formal notation.
+        Preserve strict epistemic accuracy: do NOT label programming conventions, empirical trends, or speculative claims as proven theorems.
         Structure your response as:
 
         ## 1. Core Definitions & Notation
-        Define all entities, sets, and functions with formal notation (∈, ⊂, →, ℝⁿ, etc.)
+        Define all entities, sets, variables, domains/codomains, units/dimensions, and functions with formal notation (∈, ⊂, →, ℝⁿ, etc.)
 
-        ## 2. Key Theorems & Propositions
-        State the paper's central claims as formal propositions with ∀, ∃, →, ↔ quantifiers.
+        ## 2. Key Theorems, Propositions & Assumptions
+        State the paper's central claims as formal propositions with ∀, ∃, →, ↔ quantifiers, explicitly tagging whether each is a proven_theorem (with proof in source), extracted_proposition, mathematical_assumption, mathematical_conjecture, empirical_observation, or author_hypothesis.
 
         ## 3. Algorithm Formalisation
         Express each major algorithm using pseudocode with mathematical notation,
-        loop invariants, and complexity bounds (O, Ω, Θ).
+        preconditions, postconditions, loop invariants, and complexity bounds (O, Ω, Θ).
 
-        ## 4. Optimality & Convergence Conditions
-        State any convergence theorems, loss landscape properties, or PAC-learning bounds.
+        ## 4. Optimality, Constraints & Convergence Conditions
+        State any convergence theorems, constraints, loss landscape properties, or PAC-learning bounds.
 
         ## 5. Information-Theoretic View
-        Express the core learning objective using entropy H(·), KL divergence, mutual information I(·;·) where applicable.
-        
+        Express the core learning objective using entropy H(·), KL divergence, mutual information I(·;·) where applicable (or mark 'Not applicable' if absent).
+
         At the very end of your response, output a fenced JSON block containing all parsed concepts, theorems, and algorithms.
-        Use this exact schema:
+        Use this backward-compatible schema (extra fields are optional and safe):
         ```json
         {
-          "concepts": [{"name": "Concept Name", "description": "Concept Description"}],
-          "theorems": [{"name": "Theorem Name", "statement": "Theorem Statement"}],
-          "algorithms": [{"name": "Algorithm Name", "pseudocode": "Brief pseudocode text", "invariant": "Invariant condition"}]
+          "bibliographic": {"canonical_title": "", "doi": "", "arxiv_id": "", "document_type": "research_paper"},
+          "concepts": [{"name": "Concept Name", "description": "Concept Description", "epistemic_class": "scientific_definition"}],
+          "theorems": [{"name": "Proposition Name", "statement": "Formal Statement", "epistemic_class": "extracted_proposition", "proof_in_source": false}],
+          "algorithms": [{"name": "Algorithm Name", "pseudocode": "Brief pseudocode text", "invariant": "Invariant condition", "complexity": ""}],
+          "assumptions": ["Explicit governing assumption or constraint"],
+          "completeness": {"definitions": "present_and_extracted", "mathematical_formulations": "present_and_extracted", "algorithms": "present_and_extracted"}
         }
         ```"""),
     "cpp": textwrap.dedent("""\
