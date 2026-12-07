@@ -1,0 +1,42 @@
+digraph modular_containerized_topology {
+  graph [bgcolor="black" rankdir=TB fontname="Courier New"
+         label="PaperGraph Modular Codebase & CPU-Containerized Intelligence Deployment"
+         labelloc=t fontcolor="#00FF41" fontsize=15 pad=0.5];
+  node  [style=filled fillcolor="#0a0a0a" fontname="Courier New"
+         fontsize=11 penwidth=2.0];
+  edge  [fontname="Courier New" fontsize=10 penwidth=2.0];
+
+  subgraph cluster_host_gpu {
+    label="NATIVE GPU HOST (uninterrupted ingestion)"; fontcolor="#FF6600"; color="#FF6600"; style=dashed;
+    core [label="paper_core/ (shared)\nprompts · chunking · diagrams" color="#FFFF00" fontcolor="#FFFF00" shape=component];
+    procs [label="4 Thin Processor Scripts\npaper_proc_smrtevict.py\npaper_processor.py · _dir.py\nvram_resident_processor.py" color="#FF6600" fontcolor="#FF6600" shape=box];
+    ollama [label="Local Ollama GPUs\n(RTX 5080 + RTX 3080)" color="#FF6600" fontcolor="#FF6600" shape=cylinder];
+    wizard [label="paper-wizard Rust TUI (10 tabs)\nmain.rs · theme.rs\nintelligence.rs · consolidation.rs" color="#00FF41" fontcolor="#00FF41" shape=box];
+    core -> procs [color="#FFFF00"];
+    procs -> ollama [color="#FF6600"];
+  }
+
+  subgraph cluster_docker {
+    label="DOCKER CPU INTELLIGENCE STACK (docker-compose.intel.yml + Neo4j)"; fontcolor="#00FFFF"; color="#00FFFF"; style=bold;
+    d_neo [label="paper-processor-neo4j\n:7687 Bolt · :7474 HTTP\n+ opt-in neo4j_maintenance.py" color="#00FFFF" fontcolor="#00FFFF" shape=cylinder];
+    d_pgis [label="papergraph-pgis (non-root)\n:8787 MCP + REST · :ro mounts\ncpus=2.0 · mem=1.5G · healthcheck" color="#00FF41" fontcolor="#00FF41" shape=box];
+    d_cons [label="papergraph-consolidator (CPU-only)\nbatched tx · FTS5 · YAML ontologies\ncpus=2.0 · mem=1.5G" color="#DA70FF" fontcolor="#DA70FF" shape=box];
+    d_viz [label="Optional Dashboards (--profile dashboards)\nwebgl-dashboard (:8585)\ncosmos-dashboard (:8686)" color="#7FFF00" fontcolor="#7FFF00" shape=box];
+  }
+
+  subgraph cluster_storage {
+    label="HOST VOLUMES"; fontcolor="#FF00FF"; color="#FF00FF"; style=dashed;
+    nvme [label="/mnt/nvme_staging/paper_processor_data\npapers.db · consolidation.db" color="#FF00FF" fontcolor="#FF00FF" shape=folder];
+    raid [label="/mnt/raid0/pdf_corpus (:ro)\nOriginal Scientific PDFs" color="#FF00FF" fontcolor="#FF00FF" shape=folder];
+  }
+
+  procs -> nvme [label="rw papers.db" color="#FF6600" fontcolor="#FF6600"];
+  d_cons -> nvme [label="ro papers.db\nrw consolidation.db" color="#DA70FF" fontcolor="#DA70FF"];
+  d_cons -> raid [label="ro SHA-256 index" color="#DA70FF" fontcolor="#DA70FF" style=dashed];
+  d_cons -> d_neo [label="incremental G2/G3/G4" color="#DA70FF" fontcolor="#DA70FF"];
+  d_pgis -> nvme [label=":ro" color="#00FF41" fontcolor="#00FF41"];
+  d_pgis -> raid [label=":ro" color="#00FF41" fontcolor="#00FF41" style=dashed];
+  d_pgis -> d_neo [label="READ_ACCESS" color="#00FFFF" fontcolor="#00FFFF"];
+  d_viz -> d_neo [label="read" color="#7FFF00" fontcolor="#7FFF00" style=dashed];
+  wizard -> d_pgis [label="REST status\n& controls" color="#00FF41" fontcolor="#00FF41"];
+}

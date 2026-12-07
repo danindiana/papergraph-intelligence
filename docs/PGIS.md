@@ -85,23 +85,35 @@ Local Ollama models without reliable native tool calling can request a token-bud
 .venv/bin/python -m pgis.ollama_augment --model qwen3:8b --budget 2048 "How does linear attention avoid quadratic scaling?"
 ```
 
-## MCP Tools
+## MCP Tools (14 Read-Only Tools)
 
 | Tool | Purpose |
 |---|---|
-| `search_papers` | Hybrid Neo4j full-text + entity-graph + live SQLite delta paper search |
-| `search_concepts` | Search concepts, theorems, and algorithms with definitions & defining papers |
-| `expand_concept` | Bounded, hub-protected neighborhood expansion (1–2 hops) |
-| `find_evidence` | Extracted theorems, algorithms, concepts, paper findings, and optional C++ code |
-| `find_connections` | Hub-filtered bounded paths between two concepts or papers |
-| `find_counterevidence` | Documented limitations, failure modes, assumptions, open questions, and bounds |
-| `get_source_passage` | Verbatim PDF/OCR passages (strictly by DB `paper_hash`) or labeled extracted sections |
-| `build_context` | Token-budgeted knowledge packet $K_q=(C,E,R,A,L,P)$ (`512`..`16384` tokens) |
+| `search_papers` | Hybrid Neo4j full-text + entity-graph + live SQLite delta paper search with provenance status |
+| `search_concepts` | Search paper-local & canonical concepts, theorems, and algorithms with hub suppression & candidate senses |
+| `expand_concept` | Bounded, hub-protected neighborhood expansion (1–2 hops) with disambiguation warnings & formal mechanisms |
+| `find_evidence` | Extracted theorems (with `epistemic_class`/`proof_status`), algorithms, concepts, mechanisms, findings, and code |
+| `find_connections` | Consolidated mechanism equivalences/bridges first, then bounded hub-filtered graph paths |
+| `find_counterevidence` | Consolidated conflict/incompatibility edges, mechanism limitations, paper limitations, open questions, and bounds |
+| `get_source_passage` | Verbatim PDF/OCR passages (including SHA-256 hash-repaired paths) or labeled extracted sections |
+| `build_context` | Token-budgeted knowledge packet $K_q=(C,M,E,R,A,L,P)$ (`512`..`16384` tokens) |
+| `resolve_concept` | Resolve a term or acronym to canonical scientific concepts and disambiguated multi-discipline senses |
+| `search_mechanisms` | Search `FormalMechanism` records via FTS5 ranked by query match + fundamentality heuristic $F(m)$ |
+| `find_equivalences` | Retrieve `symbolically_verified` (SymPy) and candidate mechanism equivalences/analogies with explicit mappings & assumptions |
+| `get_mechanism` | Full structured `FormalMechanism` record: equations, SymPy normal forms, inputs/outputs, assumptions, invariants, DAG |
+| `find_compositions` | Identify formally typed vs heuristic interface-compatible mechanism compositions |
+| `get_provenance` | Source identity, verification status (`source_verified`, `neo4j_only`, `extraction_only`, etc.), and checkpoint lineage |
+
+## Consolidation REST Endpoints (TUI & Local Diagnostics)
+
+- `GET /api/consolidation/status` — live coverage stats, service state, backlog, throughput, provenance breakdown.
+- `GET /api/consolidation/inspect` — ambiguous terms, candidate duplicate concepts, and verified/candidate equivalences.
+- `POST /api/consolidation/control` — authenticated **localhost-only** control plane (`paused`, `rate_limit_per_min`, `backfill_batch_size`, `llm_enabled`).
 
 ## Paper Wizard TUI
 
-Launch `wizard/target/release/paper-wizard` and switch to the **Intelligence** tab:
-- `s` / `x` / `r`: Start / Stop / Restart PGIS
-- `h` / `F5`: Health check & refresh graph/freshness/latency metrics
-- `/`: Run a live scientific retrieval query
-- `c`: Display Hermes Agent LAN client configuration
+Launch `wizard/target/release/paper-wizard` and switch to the **Intelligence** or **Consolidation** tabs:
+- **Intelligence tab**: `s`/`x`/`r` (start/stop/restart PGIS), `h`/`F5` (health/refresh), `/` (test query), `c` (Hermes LAN config).
+- **Consolidation tab**: `s`/`x`/`p` (start/stop/pause-or-resume consolidator), `+`/`-` (rate), `[`/`]` (batch size), `a`/`u`/`e` (activity/unresolved/equivalences), `/` (mechanism query), `r`/`F5` (refresh).
+
+See also [`docs/CONSOLIDATION.md`](CONSOLIDATION.md) and [`docs/CONTAINERIZATION.md`](CONTAINERIZATION.md).

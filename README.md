@@ -33,7 +33,7 @@ This repository includes a specialized **VRAM Concurrent Resident Fork** and a s
 
 ## `paper-wizard` — the Rust TUI
 
-Built automatically by `install.sh`/`setup_paper_processor.sh` (or manually: `cargo build --release --manifest-path wizard/Cargo.toml`), `paper-wizard` is a 9-tab Ratatui dashboard over the whole pipeline and its surrounding infrastructure: live GPU/Ollama/Neo4j environment probes, a recursive corpus scan with a progress bar, a form-driven config editor, a scrolling live log, Neo4j node/edge counts and disk usage, listening-port/service visibility, Docker container status, live PGIS MCP management & test queries, and full multi-instance process control (stop/force-kill/pause/resume/restart — including pipelines started outside the TUI itself, e.g. via `nohup`).
+Built automatically by `install.sh`/`setup_paper_processor.sh` (or manually: `cargo build --release --manifest-path wizard/Cargo.toml`), `paper-wizard` is a modular **10-tab** Ratatui dashboard (`wizard/src/{main,theme,intelligence,consolidation}.rs`) over the whole pipeline and its surrounding infrastructure: live GPU/Ollama/Neo4j environment probes, a recursive corpus scan with a progress bar, a form-driven config editor, a scrolling live log, Neo4j node/edge counts and disk usage, listening-port/service visibility, Docker container status, live PGIS MCP management & test queries, continuous **Scientific Knowledge Consolidation** monitoring/controls, and full multi-instance process control (stop/force-kill/pause/resume/restart — including pipelines started outside the TUI itself, e.g. via `nohup`).
 
 | Overview | Scan |
 |---|---|
@@ -56,6 +56,7 @@ Built automatically by `install.sh`/`setup_paper_processor.sh` (or manually: `ca
 * **Networking**: every project-relevant port's live bind state (via `sudo ss -tlnp`), including PGIS (`:8787`), ports that are documented but not currently listening, and any other listening port not in the known list.
 * **Docker**: every container on the host, running or stopped, live from `docker ps -a`.
 * **Intelligence (PGIS)**: live status of the PaperGraph Intelligence Service (`:8787`), LAN/local MCP endpoints, Neo4j connectivity, node/relationship counts, Neo4j + SQLite freshness timestamps, query/latency telemetry, active MCP clients, and interactive controls to **start** (`s`), **stop** (`x`), **restart** (`r`), **health-check** (`h`/`F5`), run a live scientific retrieval **test query** (`/`), or display **Hermes Agent LAN config** (`c`).
+* **Consolidation (`paper_consolidator`)**: live status of the independent CPU-first scientific knowledge consolidation daemon (`G_2`/`G_3`/`G_4`), consolidated vs awaiting paper backlog, canonical/ambiguous/candidate-duplicate concept counts, formal mechanisms & seed primitives, verified vs candidate equivalences, source provenance coverage, throughput, local LLM usage, last checkpoint, inspection views (`a` activity, `u` unresolved/ambiguous concepts, `e` equivalences), interactive formal mechanism search (`/`), and live controls (`s` start, `x` stop, `p` pause/resume, `+`/`-` rate, `[`/`]` batch size).
 * **Run tab process control**: select any detected pipeline instance — this TUI's own launch, or one started externally — with `←`/`→`, then **stop** (`S`, graceful `SIGTERM` escalating to `SIGKILL`), **force-kill** (`X`), **pause**/**resume** (`P`/`R`, raw `SIGSTOP`/`SIGCONT`), **restart** (`Enter`, graceful stop then relaunch using the Run tab's current Config), or jump straight to editing `papers_dir` (`D`).
 
 ### The Graph Itself
@@ -70,6 +71,10 @@ Both browser dashboards — `neo4j_viz/webgl.html` (3D force-directed, `neo4j-dr
 
 ## Technical Features
 
+* **`paper_core/` (Shared Core)**: Single source of truth for extraction prompts (including bibliographic metadata and epistemic tags), sliding-window chunking, and Graphviz diagram parsing/rendering shared across all 4 processor scripts (`paper_proc_smrtevict.py`, `paper_processor.py`, `paper_processor_dir.py`, `vram_resident_processor.py`).
+* **`paper_consolidator/` (Continuous Knowledge Consolidator)**: Independent CPU-first daemon progressively consolidating paper-local extractions (`G_1`) into canonical concepts & multi-sense disambiguation (`G_2`), formal scientific mechanisms & 25 seed primitives (`G_3`), and SymPy-verified / evidence-bearing typed scientific relationships (`G_4`), backed by batched SQLite WAL transactions, FTS5 full-text indexes, declarative YAML ontologies (`configs/ontologies/`), incremental Neo4j projection, dynamic `MechanismMiner`, optional CPU/LAN embeddings, and O(1) SHA-256 `pdf_inventory` provenance repair.
+* **`Dockerfile.intel` & `docker-compose.intel.yml` (CPU Intelligence Stack)**: Optional containerized deployment for PGIS, `paper_consolidator`, and visualization dashboards with non-root execution, `:ro` volume mounts, cgroup CPU/RAM limits, and healthchecks (keeping GPU ingestion native). See [`docs/CONTAINERIZATION.md`](docs/CONTAINERIZATION.md).
+* **`scripts/neo4j_maintenance.py`**: Opt-in, dry-run-first Neo4j compaction utility to audit and safely clean up legacy parallel `DEFINES` edges or duplicate-hash `:Paper` nodes.
 * **`paper_processor.py` (Main)**: Sequential single-instance processing.
 * **`vram_resident_processor.py` (Concurrent Fork)**: Multi-endpoint routing script optimized to run split model endpoints simultaneously, eliminating VRAM loading churn.
 * **`neo4j_viz/` (Dashboard Web App)**: Real-time Neo4j interactive visualization interface supporting Light/Dark modes, Graphviz SVG rendering, and completely offline portable `.json` graph state exports. Includes an Interactive Control Panel with:
@@ -85,17 +90,23 @@ Everything runs locally; there is no third-party cloud dependency.
 
 ---
 
-## PaperGraph Intelligence Service (PGIS) — LAN Scientific MCP Server
+## PaperGraph Intelligence Service (PGIS v0.2) & Scientific Knowledge Consolidation
 
-PGIS (`pgis/`) turns the live Paper Processor Neo4j knowledge graph and SQLite document store into a persistent, shared scientific memory accessible across your LAN via authenticated **Streamable HTTP MCP** (`/mcp`, port **8787**) and REST (`/api/*`), while operating completely independently of the continuously running `paper_proc` ingestion process.
+PGIS (`pgis/`) turns the live Paper Processor Neo4j knowledge graph, SQLite document store, and consolidated derived store (`consolidation.db`) into a persistent, mechanism-centric scientific memory accessible across your LAN via authenticated **Streamable HTTP MCP** (`/mcp`, port **8787**) and REST (`/api/*`), while operating completely independently of the continuously running `paper_proc` ingestion process.
 
-* **Live & Zero-Restart**: Queries live Neo4j (`READ_ACCESS`) backed by 5 native Lucene `FULLTEXT` indexes and read-only SQLite (`mode=ro`) with a recent-ingestion delta merge and freshness-watermarked TTL cache — newly ingested papers become searchable immediately without restarts or exports.
-* **Bounded & Hub-Protected**: Parameterized Cypher with 8s query timeouts, `DISTINCT` deduplication, bounded traversal depth (`<= 3`), and automatic suppression of noisy high-degree substring hubs.
-* **Token-Budgeted Knowledge Packets ($K_q = (C, E, R, A, L, P)$)**: Deterministic CPU-only context construction strictly bounded to `512`, `1024`, `2048`, `4096`, `8192`, or `16384` tokens with explicit epistemic tags (`verbatim_pdf_passage`, `extracted_theorem`, `explicit_extraction` vs. `inferred_lexical_link`) and untrusted-data prompt-injection delimiters.
-* **8 Read-Only Agent Tools** (no raw Cypher exposed): `search_papers`, `search_concepts`, `expand_concept`, `find_evidence`, `find_connections`, `find_counterevidence`, `get_source_passage`, and `build_context`.
-* **Hermes Agent & Local Ollama Ready**: Ships a reusable skill ([`skills/papergraph-research/SKILL.md`](skills/papergraph-research/SKILL.md)), client configuration examples ([`configs/hermes_mcp_example.yaml`](configs/hermes_mcp_example.yaml)), an optional systemd user unit ([`configs/pgis.service`](configs/pgis.service)), optional LAN TLS cert generator ([`scripts/pgis_tls_cert.sh`](scripts/pgis_tls_cert.sh)), and a retrieval-first context injection CLI (`python -m pgis.ollama_augment`) for local models without native tool calling.
+* **Live & Zero-Restart**: Queries live Neo4j (`READ_ACCESS`) backed by native Lucene `FULLTEXT` indexes, read-only SQLite `papers.db` (`mode=ro`), and read-only SQLite FTS5 `consolidation.db` (`mode=ro`) with a freshness-watermarked TTL cache — newly ingested and consolidated papers become searchable immediately.
+* **Bounded, Hub-Protected & Disambiguated**: Parameterized Cypher with 8s query timeouts, automatic suppression of lexical noise hubs (`""`, single-char variables, substring traps like `TIO`/`ENT`/`TIN`), word-boundary `lexical_v2` sync, and multi-sense disambiguation (`Diffusion`, `Consolidation`, `Replay`, `LBA`, `BNN`) that refuses to absorb unrelated scientific mechanisms.
+* **Token-Budgeted Knowledge Packets ($K_q = (C, M, E, R, A, L, P)$)**: Deterministic CPU-only context construction strictly bounded to `512`..`16384` tokens incorporating canonical concepts, disambiguated senses, formal mechanisms, SymPy-verified mappings, assumptions, limitations, verification gaps, and guaranteed verbatim provenance inside untrusted-data delimiters.
+* **14 Read-Only Agent Tools** (no raw Cypher exposed):
+  * Core retrieval: `search_papers`, `search_concepts`, `expand_concept`, `find_evidence`, `find_connections`, `find_counterevidence`, `get_source_passage`, `build_context`.
+  * Mechanism-centric & consolidation: `resolve_concept`, `search_mechanisms`, `find_equivalences`, `get_mechanism`, `find_compositions`, `get_provenance`.
+* **Hermes Agent & Local Ollama Ready**: Ships the updated v0.3 research skill ([`skills/papergraph-research/SKILL.md`](skills/papergraph-research/SKILL.md)), client configuration examples ([`configs/hermes_mcp_example.yaml`](configs/hermes_mcp_example.yaml)), systemd user units ([`configs/pgis.service`](configs/pgis.service), [`configs/paper-consolidator.service`](configs/paper-consolidator.service)), optional LAN TLS cert generator ([`scripts/pgis_tls_cert.sh`](scripts/pgis_tls_cert.sh)), and `python -m pgis.ollama_augment` for non-tool-calling models.
 
 ```bash
+# Start independent Knowledge Consolidator (CPU-first, zero GPU contention)
+./scripts/consolidator.sh start
+./scripts/consolidator.sh status
+
 # Start PGIS independently of paper_proc (auto-generates 0600 Bearer token)
 ./scripts/pgis.sh start
 ./scripts/pgis.sh status
@@ -104,10 +115,10 @@ PGIS (`pgis/`) turns the live Paper Processor Neo4j knowledge graph and SQLite d
 .venv/bin/python -m pgis hermes-config
 
 # Retrieval-first context packet for non-tool-calling local models
-.venv/bin/python -m pgis.ollama_augment --budget 2048 "How does linear attention avoid quadratic scaling?"
+.venv/bin/python -m pgis.ollama_augment --budget 2048 "How is softmax normalization related to the Boltzmann distribution?"
 ```
 
-See [`docs/PGIS.md`](docs/PGIS.md) for full startup, authentication, TLS, and remote LAN Hermes setup instructions.
+See [`docs/PGIS.md`](docs/PGIS.md), [`docs/CONSOLIDATION.md`](docs/CONSOLIDATION.md), and [`docs/CONTAINERIZATION.md`](docs/CONTAINERIZATION.md) for full deployment, ontology customization, and container instructions.
 
 ---
 
@@ -173,8 +184,20 @@ Each query passes through a freshness-watermarked TTL cache and Lucene sanitizer
 ![PGIS knowledge packet budget](docs/diagrams/17_pgis_knowledge_packet_budget.png)
 
 ### 16. Hermes Agent + PaperGraph Scientific Reasoning Loop
-Installed via `skills/papergraph-research/SKILL.md`, Hermes Agents automatically recognize scientific and engineering tasks, retrieve an initial token-budgeted packet via `build_context`, run at most 1–3 bounded follow-up tool calls when gaps remain (`expand_concept`, `find_connections`, `find_counterevidence`, `get_source_passage`), and fall back to retrieval-first injection (`python -m pgis.ollama_augment`) for models without native tool calling.
+Installed via `skills/papergraph-research/SKILL.md`, Hermes Agents automatically recognize scientific and engineering tasks, retrieve an initial token-budgeted packet via `build_context`, run at most 1–3 bounded follow-up tool calls when gaps remain (`resolve_concept`, `search_mechanisms`, `find_equivalences`, `expand_concept`, `find_connections`, `find_counterevidence`, `get_source_passage`), and fall back to retrieval-first injection (`python -m pgis.ollama_augment`) for models without native tool calling.
 ![Hermes reasoning loop](docs/diagrams/18_pgis_hermes_reasoning_loop.png)
+
+### 17. Progressive Scientific Knowledge Consolidation ($G_0 \cup G_1 \cup G_2 \cup G_3 \cup G_4$)
+The independent CPU-first `paper_consolidator` service preserves the source (`G_0`) and paper-local (`G_1`) layers untouched while progressively building canonical concepts & disambiguated senses (`G_2`), formal scientific mechanisms & 25 seed primitives (`G_3`), and SymPy-verified / evidence-bearing scientific relationships (`G_4`).
+![Knowledge consolidation layers](docs/diagrams/19_knowledge_consolidation_layers.png)
+
+### 18. Mechanism-Centric Retrieval, Disambiguation & Context Packet $K_q = (C, M, E, R, A, L, P)$
+PGIS v0.2 routes scientific queries through 14 read-only MCP tools guarded by multi-sense ambiguity checks, SymPy verification separation (`symbolically_verified` vs `STRUCTURALLY_ANALOGOUS_TO` vs `llm_proposed`), and lexical super-hub suppression.
+![Mechanism-centric retrieval](docs/diagrams/20_mechanism_centric_retrieval_and_disambiguation.png)
+
+### 19. Modular Codebase & CPU-Containerized Intelligence Topology
+Shared `paper_core/` unifies all 4 processor scripts on the GPU host, while the CPU intelligence stack (`pgis`, `paper-consolidator`, optional dashboards) can run either natively or inside resource-capped Docker containers (`docker-compose.intel.yml`) alongside Neo4j and the modular 10-tab Rust `paper-wizard`.
+![Modular and containerized topology](docs/diagrams/21_modular_containerized_topology.png)
 
 ---
 

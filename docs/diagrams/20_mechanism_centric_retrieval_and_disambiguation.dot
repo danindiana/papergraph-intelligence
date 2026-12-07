@@ -1,0 +1,41 @@
+digraph mechanism_centric_retrieval {
+  graph [bgcolor="black" rankdir=TB fontname="Courier New"
+         label="PGIS v0.2 — Mechanism-Centric Retrieval, Disambiguation & Context Packet K_q"
+         labelloc=t fontcolor="#00FFFF" fontsize=15 pad=0.5];
+  node  [style=filled fillcolor="#0a0a0a" fontname="Courier New"
+         fontsize=11 penwidth=2.0];
+  edge  [fontname="Courier New" fontsize=10 penwidth=2.0];
+
+  query [label="Agent / LLM Scientific Query\n(e.g. 'Diffusion', 'Softmax vs Boltzmann', 'LBA')" color="#FF00FF" fontcolor="#FF00FF" shape=oval];
+
+  subgraph cluster_tools {
+    label="14 READ-ONLY PGIS MCP TOOLS"; fontcolor="#00FF41"; color="#00FF41"; style=dashed;
+    t_res [label="resolve_concept\nMulti-sense disambiguation\n(never silently absorbs polysemy)" color="#00FF41" fontcolor="#00FF41" shape=box];
+    t_mech [label="search_mechanisms · get_mechanism\nfind_equivalences · find_compositions\nRanked by F(m) = w1D+w2C+w3R+w4V-w5A" color="#7FFF00" fontcolor="#7FFF00" shape=box];
+    t_graph [label="search_papers · search_concepts\nexpand_concept · find_evidence\nfind_connections · find_counterevidence" color="#00FFFF" fontcolor="#00FFFF" shape=box];
+    t_prov [label="get_provenance · get_source_passage\nVerbatim PDF / ocr_cache / repaired path" color="#FFFF00" fontcolor="#FFFF00" shape=box];
+  }
+
+  subgraph cluster_checks {
+    label="EPISTEMIC & SYMBOLIC GUARDS"; fontcolor="#FF6600"; color="#FF6600"; style=dashed;
+    g_amb [label="Ambiguity Gate\nSimilarEntity != SameEntity\nReturns candidate senses" color="#FF6600" fontcolor="#FF6600" shape=diamond];
+    g_sym [label="Verification Separation\nsymbolically_verified (SymPy)\nvs STRUCTURALLY_ANALOGOUS_TO\nvs llm_proposed / lexical_candidate" color="#DA70FF" fontcolor="#DA70FF" shape=diamond];
+    g_hub [label="Super-Hub & Noise Filter\nSuppresses '', 1-char, TIO/ENT/TIN\nPreserves KL, BNN, LBA, DDM" color="#00FFFF" fontcolor="#00FFFF" shape=diamond];
+  }
+
+  pkt [label="build_context  ->  Token-Budgeted Packet K_q = (C, M, E, R, A, L, P)\n[512 .. 16,384 tokens]\nC: Canonical & Disambiguated Senses  |  M: Formal Mechanisms & SymPy Mappings\nE: Epistemically Tagged Evidence     |  R: Typed & Lexical Relationships\nA/L: Assumptions, Limitations & Gaps |  P: Guaranteed Verbatim Provenance" color="#00FF41" fontcolor="#00FF41" shape=box style="filled,bold"];
+
+  query -> t_res [color="#FF00FF"];
+  query -> t_mech [color="#FF00FF"];
+  query -> t_graph [color="#FF00FF"];
+  query -> t_prov [color="#FF00FF"];
+
+  t_res -> g_amb [color="#00FF41"];
+  t_mech -> g_sym [color="#7FFF00"];
+  t_graph -> g_hub [color="#00FFFF"];
+
+  g_amb -> pkt [color="#FF6600"];
+  g_sym -> pkt [color="#DA70FF"];
+  g_hub -> pkt [color="#00FFFF"];
+  t_prov -> pkt [color="#FFFF00"];
+}

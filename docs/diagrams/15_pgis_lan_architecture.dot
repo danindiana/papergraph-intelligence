@@ -1,33 +1,43 @@
 digraph pgis_lan_architecture {
   graph [bgcolor="black" rankdir=TB fontname="Courier New"
-         label="PaperGraph Intelligence Service (PGIS) — Continuous Acquisition & LAN MCP Serving"
+         label="PaperGraph Intelligence Service (PGIS v0.2) — Continuous Acquisition, Consolidation & LAN MCP"
          labelloc=t fontcolor="#00FF41" fontsize=16 pad=0.5];
   node  [style=filled fillcolor="#0a0a0a" fontname="Courier New"
          fontsize=11 penwidth=2.0];
   edge  [fontname="Courier New" fontsize=10 penwidth=2.0];
 
   subgraph cluster_producer {
-    label="CONTINUOUS PRODUCER (uninterrupted)"; fontcolor="#FF6600"; color="#FF6600"; style=dashed;
-    pdfs [label="Incoming Scientific PDFs" color="#FF6600" fontcolor="#FF6600" shape=folder];
-    proc [label="paper_proc_smrtevict.py\n+ Local Ollama GPUs\n(independent process)" color="#FF6600" fontcolor="#FF6600" shape=component];
+    label="CONTINUOUS ACQUISITION (uninterrupted GPU host)"; fontcolor="#FF6600"; color="#FF6600"; style=dashed;
+    pdfs [label="Incoming Scientific PDFs\n(/mnt/raid0/pdf_corpus)" color="#FF6600" fontcolor="#FF6600" shape=folder];
+    proc [label="paper_proc_smrtevict.py\n(shared paper_core/) + Local Ollama GPUs" color="#FF6600" fontcolor="#FF6600" shape=component];
     pdfs -> proc [color="#FF6600"];
   }
 
   subgraph cluster_memory {
-    label="PERSISTENT SHARED SCIENTIFIC MEMORY (live)"; fontcolor="#00FFFF"; color="#00FFFF"; style=dashed;
-    neo4j [label="Live Neo4j Knowledge Graph\nbolt://localhost:7687\n~382K nodes · ~13.1M rels\n5 native Lucene FULLTEXT indexes" color="#00FFFF" fontcolor="#00FFFF" shape=cylinder];
-    sqlite [label="Live SQLite Document Store\npapers.db (WAL mode)\n~33.5K summaries, logic, extras\n+ ocr_cache + pdf_path" color="#00FFFF" fontcolor="#00FFFF" shape=cylinder];
+    label="LAYERED SCIENTIFIC MEMORY  G_total = G0 U G1 U G2 U G3 U G4"; fontcolor="#00FFFF"; color="#00FFFF"; style=dashed;
+    sqlite [label="Live SQLite Document Store (G0/G1)\npapers.db (WAL mode)\n~33.6K summaries, logic, extras\n+ ocr_cache + pdf_path" color="#00FFFF" fontcolor="#00FFFF" shape=cylinder];
+    neo4j [label="Live Neo4j Knowledge Graph (G1 + G2/G3/G4)\nbolt://localhost:7687\n~383K G1 nodes · 13M+ rels\n+ Derived Canonical, Mechanism & Primitive layers\n13 native Lucene/Range indexes" color="#00FFFF" fontcolor="#00FFFF" shape=cylinder];
+    consdb [label="Derived Consolidation Store (G2/G3/G4)\nconsolidation.db (WAL + FTS5)\nCanonical Concepts · Senses · Mechanisms\nSymPy Proofs · pdf_inventory · Checkpoints" color="#DA70FF" fontcolor="#DA70FF" shape=cylinder];
+  }
+
+  subgraph cluster_consolidator {
+    label="CONTINUOUS KNOWLEDGE CONSOLIDATOR (CPU-first daemon)"; fontcolor="#DA70FF"; color="#DA70FF"; style=dashed;
+    cons [label="paper_consolidator serve\nBatched tx · YAML Ontologies · SymPy Verifier\nMechanismMiner · O(1) SHA-256 Provenance Repair" color="#DA70FF" fontcolor="#DA70FF" shape=component];
   }
 
   proc -> sqlite [label="WAL writes\n(real-time)" color="#FF6600" fontcolor="#FF6600"];
-  proc -> neo4j  [label="decoupled node &\nrel sync" color="#FF6600" fontcolor="#FF6600" style=dashed];
+  proc -> neo4j  [label="decoupled node &\nlexical_v2 rel sync" color="#FF6600" fontcolor="#FF6600" style=dashed];
+
+  sqlite -> cons [label="2-phase read-only\ndiscovery" color="#00FFFF" fontcolor="#00FFFF"];
+  cons -> consdb [label="1-tx/paper\nbatched writes" color="#DA70FF" fontcolor="#DA70FF"];
+  cons -> neo4j  [label="incremental dirty\nG2/G3/G4 projection" color="#DA70FF" fontcolor="#DA70FF" style=dashed];
 
   subgraph cluster_pgis {
-    label="PAPERGRAPH INTELLIGENCE SERVICE (PGIS) — 0.0.0.0:8787"; fontcolor="#00FF41"; color="#00FF41"; style=bold;
+    label="PAPERGRAPH INTELLIGENCE SERVICE (PGIS v0.2) — 0.0.0.0:8787"; fontcolor="#00FF41"; color="#00FF41"; style=bold;
     auth [label="Bearer Auth / X-API-Key\n(~/.config/paper_processor/pgis.token)\n+ optional LAN TLS" color="#FFFF00" fontcolor="#FFFF00" shape=diamond];
-    ret  [label="Hybrid Retrieval & Context Builder\n8 read-only tools · hub-safe · 8s timeout\nwatermark TTL cache · K_q=(C,E,R,A,L,P)" color="#00FF41" fontcolor="#00FF41" shape=component];
-    mcp  [label="Streamable HTTP MCP\nPOST/GET/DELETE /mcp\n(no raw Cypher)" color="#7FFF00" fontcolor="#7FFF00" shape=box];
-    rest [label="REST & Telemetry API\n/health · /api/status\n/api/query · /api/context" color="#7FFF00" fontcolor="#7FFF00" shape=box];
+    ret  [label="Mechanism-Centric Retrieval & Context Builder\n14 read-only MCP tools · FTS5 + Lucene · hub-safe\nDisambiguation · K_q=(C,M,E,R,A,L,P)" color="#00FF41" fontcolor="#00FF41" shape=component];
+    mcp  [label="Streamable HTTP MCP\nPOST/GET/DELETE /mcp\n(strictly read-only, no raw Cypher)" color="#7FFF00" fontcolor="#7FFF00" shape=box];
+    rest [label="REST, Telemetry & Local TUI API\n/health · /api/status · /api/query\n/api/context · /api/consolidation/*" color="#7FFF00" fontcolor="#7FFF00" shape=box];
     auth -> mcp  [color="#FFFF00"];
     auth -> rest [color="#FFFF00"];
     mcp  -> ret  [color="#00FF41"];
@@ -36,17 +46,18 @@ digraph pgis_lan_architecture {
 
   ret -> neo4j  [label="READ_ACCESS\nparameterized Cypher" color="#00FFFF" fontcolor="#00FFFF"];
   ret -> sqlite [label="mode=ro\nquery_only=ON" color="#00FFFF" fontcolor="#00FFFF"];
+  ret -> consdb [label="mode=ro\nFTS5 + provenance" color="#DA70FF" fontcolor="#DA70FF"];
 
   subgraph cluster_clients {
     label="LAN CONSUMERS (unmodified neural weights)"; fontcolor="#FF00FF"; color="#FF00FF"; style=dashed;
-    h1 [label="Hermes Agent + Local LLM\n(Workstation A)\n+ papergraph-research skill" color="#FF00FF" fontcolor="#FF00FF" shape=box];
-    h2 [label="Hermes Agent + Local LLM\n(Workstation B)\n+ papergraph-research skill" color="#FF00FF" fontcolor="#FF00FF" shape=box];
+    h1 [label="Hermes Agent + Local LLM\n(Workstation A)\n+ papergraph-research skill v0.3" color="#FF00FF" fontcolor="#FF00FF" shape=box];
+    h2 [label="Hermes Agent + Local LLM\n(Workstation B)\n+ papergraph-research skill v0.3" color="#FF00FF" fontcolor="#FF00FF" shape=box];
     ol [label="Non-Tool-Calling Ollama LLM\npython -m pgis.ollama_augment\n(retrieval-first injection)" color="#CC66FF" fontcolor="#CC66FF" shape=box];
-    tui [label="paper-wizard Rust TUI\nIntelligence Tab\nstart/stop/health/test query" color="#00FF41" fontcolor="#00FF41" shape=box];
+    tui [label="paper-wizard Rust TUI (10 tabs)\nIntelligence + Consolidation Tabs\nlive controls · inspect · mech query" color="#00FF41" fontcolor="#00FF41" shape=box];
   }
 
   h1  -> auth [label="MCP over LAN" color="#FF00FF" fontcolor="#FF00FF"];
   h2  -> auth [label="MCP over LAN" color="#FF00FF" fontcolor="#FF00FF"];
   ol  -> auth [label="POST /api/context" color="#CC66FF" fontcolor="#CC66FF"];
-  tui -> auth [label="GET /api/status\nPOST /api/query" color="#00FF41" fontcolor="#00FF41"];
+  tui -> auth [label="/api/status\n/api/consolidation/*" color="#00FF41" fontcolor="#00FF41"];
 }

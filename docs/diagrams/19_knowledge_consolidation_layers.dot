@@ -1,0 +1,53 @@
+digraph knowledge_consolidation_layers {
+  graph [bgcolor="black" rankdir=LR fontname="Courier New"
+         label="Progressive Scientific Knowledge Consolidation  (G_total = G0 U G1 U G2 U G3 U G4)"
+         labelloc=t fontcolor="#00FF41" fontsize=15 pad=0.5];
+  node  [style=filled fillcolor="#0a0a0a" fontname="Courier New"
+         fontsize=11 penwidth=2.0];
+  edge  [fontname="Courier New" fontsize=10 penwidth=2.0];
+
+  subgraph cluster_g0 {
+    label="G0: SOURCE LAYER (immutable)"; fontcolor="#00FFFF"; color="#00FFFF"; style=dashed;
+    g0_pdf [label="Original PDFs\nSHA-256[:16] identity\n+ pdf_inventory O(1) index" color="#00FFFF" fontcolor="#00FFFF" shape=folder];
+    g0_ocr [label="papers.db + ocr_cache\nVerbatim source passages\n& extracted markdown" color="#00FFFF" fontcolor="#00FFFF" shape=cylinder];
+  }
+
+  subgraph cluster_g1 {
+    label="G1: PAPER-LOCAL EXTRACTIONS (preserved)"; fontcolor="#FF6600"; color="#FF6600"; style=dashed;
+    g1_nodes [label=":Paper · :Concept · :Theorem\n:Algorithm · :CodeSnippet\n:Diagram" color="#FF6600" fontcolor="#FF6600" shape=box];
+    g1_edges [label="DEFINES · PROPOSES · FORMALISES\nlexical_v2 word-boundary\nMENTIONS / REFERS_TO / IMPLEMENTS" color="#FF6600" fontcolor="#FF6600" shape=note];
+  }
+
+  subgraph cluster_g2 {
+    label="G2: CANONICAL CONCEPTS & SENSES"; fontcolor="#00FF41"; color="#00FF41"; style=bold;
+    g2_cc [label=":CanonicalConcept\nNormalized keys · Aliases\nFTS5 indexed · Noise suppressed\nReversible assignments" color="#00FF41" fontcolor="#00FF41" shape=box];
+    g2_sense [label=":ConceptSense\nMulti-sense disambiguation\nDiffusion · Consolidation\nReplay · LBA · BNN" color="#7FFF00" fontcolor="#7FFF00" shape=box];
+    g2_epi [label="Epistemic Classification\nproven_theorem vs extracted_prop\nvs software_convention / news" color="#FFFF00" fontcolor="#FFFF00" shape=note];
+  }
+
+  subgraph cluster_g3 {
+    label="G3: FORMAL MECHANISMS & PRIMITIVES"; fontcolor="#FF00FF"; color="#FF00FF"; style=bold;
+    g3_prim [label="25 Seed :ScientificPrimitive\n(configs/ontologies/primitives.yaml)\nExtensible operator library" color="#FF00FF" fontcolor="#FF00FF" shape=component];
+    g3_mech [label=":FormalMechanism\nCurated + MechanismMiner\nInputs · Outputs · Assumptions\nInvariants · Composition DAG" color="#FF00FF" fontcolor="#FF00FF" shape=box];
+    g3_sym [label="SymPy Math Normalizer\nLaTeX -> canonical SymPy\nAlpha-equivalence · Non-commutativity" color="#DA70FF" fontcolor="#DA70FF" shape=diamond];
+  }
+
+  subgraph cluster_g4 {
+    label="G4: TYPED SCIENTIFIC RELATIONSHIPS"; fontcolor="#00FFFF"; color="#00FFFF"; style=bold;
+    g4_eq [label="MATHEMATICALLY_EQUIVALENT_TO\n(symbolically_verified residual=0)\nSoftmax <-> Boltzmann" color="#00FF41" fontcolor="#00FF41" shape=box];
+    g4_ana [label="STRUCTURALLY_ANALOGOUS_TO\nSPECIAL_CASE_OF · COMPOSES_WITH\nCONFLICTS_WITH_CLAIM" color="#00FFFF" fontcolor="#00FFFF" shape=box];
+    g4_prov [label="Provenance Lineage\nsource_verified · source_available\nneo4j_only · extraction_only" color="#FFFF00" fontcolor="#FFFF00" shape=note];
+  }
+
+  g0_pdf -> g0_ocr [color="#00FFFF"];
+  g0_ocr -> g1_nodes [label="paper_proc" color="#FF6600" fontcolor="#FF6600"];
+  g1_nodes -> g2_cc [label="INSTANCE_OF\nALIAS_OF\nCANDIDATE_SAME_AS" color="#00FF41" fontcolor="#00FF41"];
+  g2_cc -> g2_sense [label="HAS_SENSE" color="#7FFF00" fontcolor="#7FFF00"];
+  g1_nodes -> g2_epi [label="classify" color="#FFFF00" fontcolor="#FFFF00" style=dashed];
+  g2_cc -> g3_mech [label="USES_MECHANISM\n+ MechanismMiner" color="#FF00FF" fontcolor="#FF00FF"];
+  g3_mech -> g3_prim [label="INSTANTIATES_PRIMITIVE" color="#FF00FF" fontcolor="#FF00FF"];
+  g3_mech -> g3_sym [label="verify" color="#DA70FF" fontcolor="#DA70FF"];
+  g3_sym -> g4_eq [label="SymPy proof" color="#00FF41" fontcolor="#00FF41"];
+  g3_mech -> g4_ana [label="typed edges" color="#00FFFF" fontcolor="#00FFFF"];
+  g0_pdf -> g4_prov [label="exact SHA-256\nrepair" color="#FFFF00" fontcolor="#FFFF00" style=dashed];
+}

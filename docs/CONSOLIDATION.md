@@ -20,15 +20,38 @@ Derived records live in a dedicated SQLite WAL store (`/mnt/nvme_staging/paper_p
 # 1. Seed primitives, disambiguation ontology, representative mechanisms & provenance audit
 .venv/bin/python -m paper_consolidator seed-representative
 
-# 2. Start continuous incremental consolidation daemon
+# 2. Incrementally index local PDFs into persistent SHA-256 pdf_inventory (O(1) provenance repair)
+.venv/bin/python -m paper_consolidator index-pdfs --max-new 5000
+
+# 3. Mine emerging candidate FormalMechanisms from consolidated canonical concepts
+.venv/bin/python -m paper_consolidator mine-mechanisms --min-papers 3 --limit 50
+
+# 4. Start continuous incremental consolidation daemon
 ./scripts/consolidator.sh start
 ./scripts/consolidator.sh status
 
-# 3. Pause / resume / stop / adjust rate
+# 5. Pause / resume / stop / adjust rate
 ./scripts/consolidator.sh pause
 ./scripts/consolidator.sh resume
-.venv/bin/python -m paper_consolidator configure --rate-per-min 45 --batch-size 20
+.venv/bin/python -m paper_consolidator configure --rate-per-min 120 --batch-size 50
 ./scripts/consolidator.sh stop
+```
+
+## Performance & Storage Optimizations
+
+- **Batched SQLite Transactions**: `with store.transaction():` commits once per paper rather than per entity, with a 32 MB SQLite cache and `temp_store=MEMORY`.
+- **SQLite FTS5 Indexes**: `canonical_concepts_fts` and `formal_mechanisms_fts` (trigger-maintained) keep concept and mechanism lookup sub-millisecond at tens of thousands of concepts.
+- **2-Phase Paper Discovery**: Scans only lightweight metadata (`paper_hash`, `updated_at`, section lengths) first and fetches full markdown blobs strictly for the selected batch.
+- **Incremental Dirty-Tracking Neo4j Projection**: Projects only records updated since the `neo4j_last_synced_at` watermark in chunked 500-row `UNWIND` batches.
+- **Declarative YAML Ontologies**: Extend seed primitives and disambiguation senses without editing Python in [`configs/ontologies/primitives.yaml`](../configs/ontologies/primitives.yaml) and [`configs/ontologies/disambiguation_senses.yaml`](../configs/ontologies/disambiguation_senses.yaml) (override directory via `CONSOLIDATOR_ONTOLOGY_DIR`).
+- **Opt-In Legacy Neo4j Compaction**: Audit (dry-run default) or clean up legacy parallel `DEFINES` edges and duplicate-hash `:Paper` nodes with `python scripts/neo4j_maintenance.py audit`.
+
+Optional CPU/LAN embedding candidate recall (off by default; candidate recall only, never auto-merges):
+
+```bash
+export CONSOLIDATOR_EMBED_ENABLED=true
+export CONSOLIDATOR_EMBED_URL=http://<lan-host>:11434
+export CONSOLIDATOR_EMBED_MODEL=nomic-embed-text
 ```
 
 Optional systemd user unit:
