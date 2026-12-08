@@ -121,6 +121,12 @@ class TelemetryStore:
                 existing.last_seen = now
                 existing.requests += 1
 
+    def has_session(self, session_id: str | None) -> bool:
+        if not session_id:
+            return False
+        with self._lock:
+            return session_id in self._sessions
+
     def remove_session(self, session_id: str) -> None:
         with self._lock:
             self._sessions.pop(session_id, None)

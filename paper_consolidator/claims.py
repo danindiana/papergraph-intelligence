@@ -462,50 +462,100 @@ class ConflictCandidateGenerator:
         self.store = store
 
     def generate_candidates(self, *, max_edges: int = 120) -> dict[str, Any]:
-        """Generate G_4 conflict/support/applicability-limit edges from stored claims."""
+        """Generate G_4 conflict/support/applicability-limit edges from unlinked and multi-paper claims."""
         if not self.store.available():
             return {"claims_scanned": 0, "edges_created": 0, "by_type": {}}
 
+        import json
+
+        def _hydrate(r: Any) -> dict[str, Any]:
+            return {
+                "claim_id": r["claim_id"],
+                "paper_hash": r["paper_hash"],
+                "paper_name": r["paper_name"],
+                "subject": r["subject"],
+                "predicate": r["predicate"],
+                "object_outcome": r["object_outcome"],
+                "quantitative_value": r["quantitative_value"],
+                "units": r["units"],
+                "environment_or_population": r["environment_or_population"],
+                "assumptions": json.loads(r["assumptions_json"] or "[]"),
+                "applicability_conditions": json.loads(
+                    r["applicability_conditions"] or "[]"
+                ),
+                "comparator": r["comparator"],
+                "methodology": r["methodology"],
+                "source_passage": r["source_passage"],
+                "epistemic_class": r["epistemic_class"],
+            }
+
+        pass1_cap = max(1, (max_edges * 2) // 3)
         conn = self.store._connect()
         try:
-            claim_rows = conn.execute(
+            # Pass 1 query: strictly fetch UNLINKED limitation/counterexample/replication-failure claims
+            # so every cycle makes forward progress instead of re-upserting the same newest rows!
+            p1_rows = conn.execute(
                 """
-                SELECT * FROM scientific_claims
-                WHERE lifecycle_state NOT IN ('rejected', 'superseded')
-                ORDER BY updated_at DESC
-                LIMIT 1500
-                """
+                SELECT sc.* FROM scientific_claims sc
+                WHERE sc.lifecycle_state NOT IN ('rejected', 'superseded')
+                  AND sc.predicate IN (
+                      'limitation_or_failure_mode',
+                      'counterexample_or_impossibility',
+                      'replication_failure'
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM scientific_relationships sr
+                      WHERE sr.source_type = 'ScientificClaim' AND sr.source_id = sc.claim_id
+                  )
+                ORDER BY sc.updated_at DESC
+                LIMIT ?
+                """,
+                (pass1_cap * 2,),
             ).fetchall()
+
+            # Pass 2 query: find subjects with claims from >= 2 distinct papers across the FULL claim store!
+            multi_subjs = [
+                r[0]
+                for r in conn.execute(
+                    """
+                    SELECT lower(subject) AS lsub
+                    FROM scientific_claims
+                    WHERE lifecycle_state NOT IN ('rejected', 'superseded')
+                      AND length(subject) >= 4
+                      AND predicate IN (
+                          'positive_empirical_finding',
+                          'negative_empirical_finding',
+                          'limitation_or_failure_mode',
+                          'counterexample_or_impossibility',
+                          'replication_failure'
+                      )
+                    GROUP BY lsub
+                    HAVING COUNT(DISTINCT paper_hash) >= 2
+                    ORDER BY COUNT(DISTINCT paper_hash) DESC
+                    LIMIT 120
+                    """
+                ).fetchall()
+            ]
+            p2_rows = []
+            if multi_subjs:
+                ph = ",".join("?" for _ in multi_subjs)
+                p2_rows = conn.execute(
+                    f"""
+                    SELECT * FROM scientific_claims
+                    WHERE lifecycle_state NOT IN ('rejected', 'superseded')
+                      AND lower(subject) IN ({ph})
+                    ORDER BY updated_at DESC
+                    LIMIT 1500
+                    """,
+                    multi_subjs,
+                ).fetchall()
         except Exception:
             return {"claims_scanned": 0, "edges_created": 0, "by_type": {}}
         finally:
             conn.close()
 
-        import json
-
-        claims: list[dict[str, Any]] = []
-        for r in claim_rows:
-            claims.append(
-                {
-                    "claim_id": r["claim_id"],
-                    "paper_hash": r["paper_hash"],
-                    "paper_name": r["paper_name"],
-                    "subject": r["subject"],
-                    "predicate": r["predicate"],
-                    "object_outcome": r["object_outcome"],
-                    "quantitative_value": r["quantitative_value"],
-                    "units": r["units"],
-                    "environment_or_population": r["environment_or_population"],
-                    "assumptions": json.loads(r["assumptions_json"] or "[]"),
-                    "applicability_conditions": json.loads(
-                        r["applicability_conditions"] or "[]"
-                    ),
-                    "comparator": r["comparator"],
-                    "methodology": r["methodology"],
-                    "source_passage": r["source_passage"],
-                    "epistemic_class": r["epistemic_class"],
-                }
-            )
+        p1_claims = [_hydrate(r) for r in p1_rows]
+        p2_claims = [_hydrate(r) for r in p2_rows]
 
         mechs = self.store.search_mechanisms("", limit=200)
         mech_by_key: dict[str, dict[str, Any]] = {}
@@ -521,23 +571,15 @@ class ConflictCandidateGenerator:
         edges_created = 0
 
         # Pass 1: Author-stated limitations, failure modes, counterexamples -> LIMITS_APPLICABILITY_OF / COUNTEREXAMPLE_TO / FAILS_TO_REPLICATE
-        pass1_cap = max(1, max_edges // 2)
-        for c in claims:
+        for c in p1_claims:
             if edges_created >= pass1_cap:
                 break
             pred = c["predicate"]
-            if pred not in (
-                "limitation_or_failure_mode",
-                "counterexample_or_impossibility",
-                "replication_failure",
-            ):
-                continue
             skey = normalize_concept_key(c["subject"])
             if len(skey) < 3:
                 continue
             target_mech = mech_by_key.get(skey)
             if not target_mech:
-                # Check if any mechanism name appears as a phrase inside the claim subject/outcome
                 blob = f" {normalize_concept_key(c['subject'])} {normalize_concept_key(c['object_outcome'])} "
                 for mk, m in mech_by_key.items():
                     if len(mk) >= 6 and f" {mk} " in blob:
@@ -579,9 +621,9 @@ class ConflictCandidateGenerator:
             by_type[rel_type] += 1
             edges_created += 1
 
-        # Pass 2: Cross-paper pairwise comparison on shared normalized subject
+        # Pass 2: Cross-paper pairwise comparison on shared normalized subject across full claim store
         by_subject: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for c in claims:
+        for c in p2_claims:
             skey = normalize_concept_key(c["subject"])
             if len(skey) >= 4:
                 by_subject[skey].append(c)
@@ -672,7 +714,7 @@ class ConflictCandidateGenerator:
                         edges_created += 1
 
         return {
-            "claims_scanned": len(claims),
+            "claims_scanned": len(p1_claims) + len(p2_claims),
             "edges_created": edges_created,
             "by_type": dict(by_type),
         }

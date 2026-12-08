@@ -721,7 +721,7 @@ class PaperConsolidator:
                     # (a) New papers + historical backlog consolidation
                     self.run_batch(sync_neo4j=self.config.sync_to_neo4j)
 
-                    # (b) Dedicated bounded knowledge integrity audit budget every 5 cycles
+                    # (b) Dedicated bounded knowledge integrity audit & conflict candidate refresh every 5 cycles
                     if cycles % 5 == 0:
                         self.store.update_control(
                             current_task="knowledge_integrity_audit",
@@ -732,10 +732,18 @@ class PaperConsolidator:
                         except Exception as exc:
                             logger.warning("Integrity audit cycle failed: %s", exc)
                         self.store.update_control(
+                            current_task="generating_conflict_candidates",
+                            last_heartbeat_at=now_iso(),
+                        )
+                        try:
+                            self.conflicts.generate_candidates(max_edges=250)
+                        except Exception as exc:
+                            logger.warning("Conflict candidate generation failed: %s", exc)
+                        self.store.update_control(
                             current_task="idle", last_heartbeat_at=now_iso()
                         )
 
-                    # (c) Periodic mechanism mining + G_4 conflict candidate refresh every 10 cycles
+                    # (c) Periodic mechanism mining every 10 cycles
                     if cycles > 0 and cycles % 10 == 0:
                         self.store.update_control(
                             current_task="mining_formal_mechanisms",
@@ -744,11 +752,6 @@ class PaperConsolidator:
                         self.miner.mine_candidate_mechanisms(
                             min_supporting_papers=3, limit=25
                         )
-                        self.store.update_control(
-                            current_task="generating_conflict_candidates",
-                            last_heartbeat_at=now_iso(),
-                        )
-                        self.conflicts.generate_candidates(max_edges=80)
                         self.store.update_control(
                             current_task="idle", last_heartbeat_at=now_iso()
                         )

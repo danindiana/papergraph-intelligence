@@ -1180,7 +1180,7 @@ def test_conflict_retrieval_precision_and_abstention_for_gnn_scaling(tmp_path: P
     )
     assert abstain_det["abstained"] is True
     assert abstain_det["direct_conflicts"] == []
-    assert "abstained" in abstain_det["abstention_note"].lower()
+    assert "does not establish the scientific claim" in abstain_det["abstention_note"].lower()
 
 
 def test_narrow_mathematical_property_verifications(tmp_path: Path):
@@ -1367,3 +1367,89 @@ def test_orthogonal_provenance_dimensions_and_versioned_fundamentality(tmp_path:
     assert m["fundamentality_breakdown"]["ranking_version"] == FUNDAMENTALITY_RANKING_VERSION
     assert m["fundamentality_breakdown"]["comparable_only_within_version"] is True
     assert m["fundamentality_score"] < 0.54  # provisional discount applied!
+    assert abs(m["fundamentality_score"] - m["fundamentality_breakdown"]["score"]) < 1e-6
+
+
+def test_ddpm_link_score_consistency_ranking_separation_and_stale_session_404(tmp_path: Path):
+    from fastapi.testclient import TestClient
+    from pgis.server import create_app
+
+    cons_db = tmp_path / "final_checks.db"
+    store = ConsolidationStore(cons_db)
+    EntityResolver(store).seed_disambiguation_ontology()
+    engine = MechanismEngine(store)
+    engine.seed_representative_mechanisms()
+
+    # 1. Linking a paper to DDPM MUST keep top-level fundamentality_score == breakdown.score atomically!
+    linked = engine.link_paper_to_mechanisms(
+        paper_hash="p_ddpm_consistency",
+        concepts=[{"name": "Denoising Diffusion Probabilistic Model (DDPM)", "definition": "Generative reverse diffusion."}],
+        algorithms=[],
+        summary_md="We train a denoising diffusion model (DDPM) for score-based generative image sampling.",
+        logic_md="",
+    )
+    assert linked >= 1
+    ddpm = store.get_mechanism("mech_generative_score_diffusion")
+    assert ddpm is not None
+    assert abs(ddpm["fundamentality_score"] - ddpm["fundamentality_breakdown"]["score"]) < 1e-6
+
+    # 2. search_mechanisms explicitly separates intrinsic, relevance, and composite ranking scores
+    hits = store.search_mechanisms("DDPM generative diffusion", limit=5)
+    assert len(hits) >= 1
+    h0 = hits[0]
+    assert abs(h0["intrinsic_fundamentality_score"] - h0["fundamentality_score"]) < 1e-6
+    assert abs(h0["intrinsic_fundamentality_score"] - h0["fundamentality_breakdown"]["score"]) < 1e-6
+    assert h0["query_relevance_score"] > 0
+    assert abs(h0["composite_ranking_score"] - round(h0["query_relevance_score"] + 0.6 * h0["intrinsic_fundamentality_score"], 3)) < 2e-3
+
+    # 3. Stale/unknown Mcp-Session-Id returns HTTP 404 per MCP Streamable HTTP spec,
+    #    forcing remote clients to re-initialize and discover all 15 tools cleanly!
+    pcfg = PGISConfig(
+        db_path=tmp_path / "empty.db",
+        consolidation_db_path=cons_db,
+        api_token="test_token",
+        ensure_fulltext_indexes=False,
+    )
+    client = TestClient(create_app(pcfg))
+    hdrs = {"Authorization": "Bearer test_token"}
+
+    stale_resp = client.post(
+        "/mcp",
+        headers={**hdrs, "Mcp-Session-Id": "stale_pre_upgrade_session_id"},
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "search_mechanisms", "arguments": {"query": "Softmax"}}},
+    )
+    assert stale_resp.status_code == 404
+
+    # Fresh initialize -> tools/list -> tools/call clears capability_sync_hint cleanly
+    init_r = client.post(
+        "/mcp",
+        headers=hdrs,
+        json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "hermes"}}},
+    )
+    assert init_r.status_code == 200
+    new_sid = init_r.headers["Mcp-Session-Id"]
+    list_r = client.post(
+        "/mcp",
+        headers={**hdrs, "Mcp-Session-Id": new_sid},
+        json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+    )
+    assert list_r.status_code == 200
+    assert len(list_r.json()["result"]["tools"]) == 15
+    call_r = client.post(
+        "/mcp",
+        headers={**hdrs, "Mcp-Session-Id": new_sid},
+        json={"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "search_mechanisms", "arguments": {"query": "Softmax"}}},
+    )
+    assert call_r.status_code == 200
+    body = json.loads(call_r.json()["result"]["content"][0]["text"])
+    assert "capability_sync_hint" not in body
+
+    # 4. Empty direct-conflict abstention explicitly states it does NOT establish the claim
+    ce_r = client.post(
+        "/mcp",
+        headers={**hdrs, "Mcp-Session-Id": new_sid},
+        json={"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "find_counterevidence", "arguments": {"claim_or_topic": "topological quantum braiding scaling"}}},
+    )
+    ce_body = json.loads(ce_r.json()["result"]["content"][0]["text"])
+    assert ce_body["conflict_layer_status"]["abstained_from_direct_g4_conflict"] is True
+    assert "does not establish the scientific claim" in ce_body["conflict_abstention_note"].lower()

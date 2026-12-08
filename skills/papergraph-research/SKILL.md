@@ -63,6 +63,9 @@ In every substantive scientific or technical answer, explicitly distinguish:
 - **Check epistemic classification (`epistemic_class`, `proof_status`).** Do not promote an `extracted_proposition`, empirical trend, software convention, or news digest item to a proven theorem.
 - **Retrieved concept names must not be substituted for paper titles.** Cite papers only by their explicit `title`, `file` (`paper_name`), `arXiv`/`DOI`, or `hash` from Provenance (`P`).
 - **Verify important claims against original source passages** (`get_source_passage`) and check `get_provenance` (`source_verified` vs `neo4j_only` vs `source_missing`).
+- **Empty direct-conflict results do NOT establish a claim.** When `find_counterevidence` returns zero direct `G_4` conflicts (`abstained_from_direct_g4_conflict: true`), it means ONLY that no directly relevant indexed relationship was found — NOT that the scientific claim is validated or that contradictory evidence does not exist.
+- **Distinguish canonical-level vs assignment-level verification.** `canonical_concept.verification_status` describes the canonical scientific concept record itself; `assignment.assignment_verification_status` describes the link from a specific paper-local surface term to that canonical concept. Different statuses are valid because they describe distinct scientific objects.
+- **Distinguish intrinsic mechanism ranking, retrieval relevance, and composite ranking.** `intrinsic_fundamentality_score` (identical to `fundamentality_breakdown.score`) is query-independent; `query_relevance_score` is query-dependent; `composite_ranking_score` blends them for retrieval ordering.
 - **Downgrade rule:** When a claim or mapping cannot be verified, downgrade its certainty rather than inventing support.
 
 ## 4. Final Evidence Audit (Required for Substantive Research)

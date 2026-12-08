@@ -769,8 +769,10 @@ class ConsolidationReader:
             abstention_note = (
                 f"No indexed G_4 conflict or applicability-limit edge directly targeted the scientific "
                 f"subject of '{topic}' (specific anchors: {sorted(specific_tokens)[:6]}). "
-                "PGIS abstained rather than returning unrelated conflicts matching only generic words; "
-                "use limitations_and_failure_modes below or pass forensic_mode=true for exploratory lexical scan."
+                "Empty direct-conflict results mean ONLY that no directly relevant indexed relationship "
+                "was found — this does NOT establish the scientific claim and does NOT imply contradictory "
+                "evidence is absent from the corpus or literature. Inspect limitations_and_failure_modes "
+                "below or pass forensic_mode=true for exploratory lexical scan."
             )
 
         return {

@@ -408,6 +408,12 @@ class RetrievalService:
                 else "scientific_default",
                 "count": len(items),
                 "ambiguous": bool(resolved.get("ambiguous")),
+                "verification_semantics_note": (
+                    "Canonical-level `verification_status` describes the canonical scientific concept "
+                    "record itself, whereas `assignment.assignment_verification_status` describes the "
+                    "link mapping a specific paper-local string to that canonical concept; they describe "
+                    "different scientific objects and may legitimately differ."
+                ),
                 "candidate_senses": senses,
                 "canonical_concepts": canon_matches,
                 "concepts": items,
@@ -1032,10 +1038,11 @@ class RetrievalService:
                 "comparable_only_within_version": True,
                 "mechanisms": mechs,
                 "ranking_note": (
-                    f"Mechanisms are ranked using domain-specific match + configurable fundamentality "
-                    f"heuristic ({FUNDAMENTALITY_RANKING_VERSION}) F(m) = w1*D + w2*C + w3*R + w4*V - w5*A "
-                    "(experimental retrieval heuristic, NOT scientific truth; provisional/auto-mined support "
-                    "is discounted at 0.25x). Do NOT compare scores across incompatible ranking_version releases."
+                    f"Mechanisms explicitly separate: (1) intrinsic_fundamentality_score / fundamentality_score "
+                    f"(query-independent {FUNDAMENTALITY_RANKING_VERSION} heuristic, identical to "
+                    "fundamentality_breakdown.score), (2) query_relevance_score (query-dependent lexical/structural match), "
+                    "and (3) composite_ranking_score = query_relevance_score + 0.6 * intrinsic_fundamentality_score - stale_penalty. "
+                    "Experimental retrieval heuristic, NOT scientific truth; never compare scores across incompatible ranking_version releases."
                 ),
                 "coverage_note": (
                     f"Consolidation layer currently holds {cov.get('mechanisms', {}).get('formal_mechanisms', 0)} "

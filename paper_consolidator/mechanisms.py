@@ -1663,13 +1663,36 @@ class MechanismEngine:
                 mech["source_entities"] = list(
                     dict.fromkeys(mech["source_entities"] + matched_entities)
                 )
-                mech["fundamentality_score"] = compute_fundamentality_score(
-                    applicable_domains=mech["applicable_domains"],
+                is_ver = mech["verification_status"] in (
+                    "symbolically_verified",
+                    "verified_conditional",
+                    "computationally_tested",
+                )
+                cc = (
+                    self.store.get_canonical_by_id(mech["canonical_concept_id"])
+                    if mech.get("canonical_concept_id")
+                    else None
+                )
+                sup_cnt = (
+                    cc["supporting_papers_count"]
+                    if cc
+                    else max(len(mech["source_entities"]), 2 if is_ver else 1)
+                )
+                score, breakdown = compute_fundamentality_with_breakdown(
+                    verified_domains=mech["applicable_domains"] if is_ver else [],
+                    candidate_domains=[] if is_ver else mech["applicable_domains"],
                     computational_operations=mech["computational_operations"],
-                    supporting_count=len(mech["source_entities"]) + 2,
+                    confirmed_supporting=sup_cnt if is_ver else 0,
+                    provisional_supporting=0 if is_ver else sup_cnt,
                     verification_status=mech["verification_status"],
+                    ambiguity_score=cc["ambiguity_score"]
+                    if cc
+                    else (0.05 if is_ver else 0.1),
                     config=self.config,
                 )
+                mech["fundamentality_score"] = score
+                mech["fundamentality_breakdown"] = breakdown
+                mech["ranking_version"] = FUNDAMENTALITY_RANKING_VERSION
                 self.store.upsert_mechanism(mech)
                 self.store.upsert_relationship(
                     {

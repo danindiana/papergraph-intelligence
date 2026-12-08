@@ -240,6 +240,32 @@ def create_app(config: PGISConfig) -> FastAPI:
                 },
             )
 
+        # MCP Streamable HTTP Session Management spec:
+        # When a client sends an unknown/pre-restart Mcp-Session-Id on a non-initialize
+        # request (e.g. a stale remote Hermes session retaining an old 8-tool manifest),
+        # return HTTP 404 so the MCP client automatically re-initializes and runs tools/list.
+        req_method = str(body.get("method") or "")
+        if (
+            mcp_session_id
+            and req_method != "initialize"
+            and not telemetry.has_session(mcp_session_id)
+        ):
+            return JSONResponse(
+                status_code=404,
+                headers={"X-PGIS-Tool-Manifest-Version": TOOL_MANIFEST_VERSION},
+                content={
+                    "jsonrpc": "2.0",
+                    "id": body.get("id"),
+                    "error": {
+                        "code": -32001,
+                        "message": (
+                            f"Unknown or expired Mcp-Session-Id (server manifest {TOOL_MANIFEST_VERSION}). "
+                            "Re-initialize MCP session and invoke tools/list to discover all 15 tools."
+                        ),
+                    },
+                },
+            )
+
         resp, sid = await anyio.to_thread.run_sync(
             lambda: mcp.handle_jsonrpc(
                 body,

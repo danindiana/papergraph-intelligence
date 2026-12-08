@@ -1979,6 +1979,7 @@ class ConsolidationStore:
                     ),
                 )
             # Persist additive metadata columns (origin_type, lifecycle_state, fundamentality_breakdown, ranking_version)
+            # Invariant: top-level fundamentality_score MUST ALWAYS agree with fundamentality_breakdown['score'].
             origin = mech.get("origin_type") or (
                 "auto_mined_candidate" if mid.startswith("mech_mined_") else "manually_seeded"
             )
@@ -1989,14 +1990,32 @@ class ConsolidationStore:
                 or (breakdown.get("ranking_version") if isinstance(breakdown, dict) else None)
                 or "fundamentality_v1"
             )
-            if breakdown is not None:
+            if isinstance(breakdown, dict) and breakdown:
+                f_score = float(
+                    mech.get(
+                        "fundamentality_score",
+                        breakdown.get("score", 0.0),
+                    )
+                )
+                if "score" in breakdown and abs(float(breakdown["score"]) - f_score) > 1e-6:
+                    # Prefer breakdown's deterministic score when breakdown was recomputed alongside score
+                    f_score = float(breakdown["score"])
+                breakdown = {**breakdown, "score": round(f_score, 4), "ranking_version": rver}
                 conn.execute(
                     """
                     UPDATE formal_mechanisms
-                    SET origin_type = ?, lifecycle_state = ?, fundamentality_breakdown_json = ?, ranking_version = ?
+                    SET fundamentality_score = ?, origin_type = ?, lifecycle_state = ?,
+                        fundamentality_breakdown_json = ?, ranking_version = ?
                     WHERE mechanism_id = ?
                     """,
-                    (origin, lstate, json.dumps(breakdown, ensure_ascii=False), rver, mid),
+                    (
+                        round(f_score, 4),
+                        origin,
+                        lstate,
+                        json.dumps(breakdown, ensure_ascii=False),
+                        rver,
+                        mid,
+                    ),
                 )
             else:
                 conn.execute(
@@ -2243,14 +2262,24 @@ class ConsolidationStore:
                 if relevance < min_score:
                     continue
                 stale_penalty = 0.5 if m.get("lifecycle_state") == "stale" else 0.0
-                score = relevance + m["fundamentality_score"] * 0.6 - stale_penalty
-                m["retrieval_score"] = round(score, 3)
+                intrinsic_f = float(m["fundamentality_score"])
+                composite = relevance + intrinsic_f * 0.6 - stale_penalty
+                # Explicitly separate intrinsic mechanism ranking, query retrieval relevance, and composite ranking
+                m["intrinsic_fundamentality_score"] = round(intrinsic_f, 4)
+                m["query_relevance_score"] = round(relevance, 3)
+                m["composite_ranking_score"] = round(composite, 3)
+                m["retrieval_score"] = round(composite, 3)
+                m["score_roles"] = {
+                    "intrinsic_fundamentality_score": "Query-independent mechanism heuristic (identical to fundamentality_breakdown.score).",
+                    "query_relevance_score": "Query-dependent lexical and structural match score.",
+                    "composite_ranking_score": "Blended retrieval ordering: query_relevance_score + 0.6 * intrinsic_fundamentality_score - stale_penalty.",
+                }
                 m["relevance_match_kind"] = (
                     "direct_mechanism_match"
                     if (name_hits > 0 or phrase_bonus >= 2.0)
                     else "structural_or_domain_match"
                 )
-                scored.append((score, m))
+                scored.append((composite, m))
             scored.sort(key=lambda x: x[0], reverse=True)
             return [m for _, m in scored[:limit]]
         finally:
