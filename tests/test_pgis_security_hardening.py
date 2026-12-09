@@ -323,3 +323,10 @@ def test_g8_anomaly_intake_concurrent_dedup_and_utc_timestamp(tmp_path: Path):
     rows = store.list_anomaly_reports(limit=10)
     assert len(rows) == 1
     assert rows[0]["created_at"].endswith("Z")
+
+    # R11: disposition triage MUST also stamp updated_at in UTC (>= created_at)
+    rid = rows[0]["report_id"]
+    assert store.update_anomaly_disposition(rid, "confirmed", "triaged") is True
+    updated_rows = store.list_anomaly_reports(limit=10)
+    assert updated_rows[0]["updated_at"].endswith("Z")
+    assert updated_rows[0]["updated_at"] >= updated_rows[0]["created_at"]

@@ -209,14 +209,15 @@ PY
   echo "[ok] Existing ${CONFIG_FILE} parsed cleanly"
 fi
 
-# Resolve target host early so DNS/mDNS/IPv6-link-local issues are visible at Step 0 (R7)
+# Resolve target host early and fail closed on unsafe/unusable addresses (R7, R12)
 PGIS_TARGET_URL="${PGIS_BASE_URL}" python3 - <<'PY'
+import ipaddress
 import os
 import socket
 from urllib.parse import urlparse
 
 parsed = urlparse(os.environ["PGIS_TARGET_URL"])
-host = parsed.hostname or ""
+host = (parsed.hostname or "").strip()
 port = parsed.port or (443 if parsed.scheme == "https" else 80)
 if not host:
     raise SystemExit(f"ERROR: invalid --url {os.environ['PGIS_TARGET_URL']!r} (no host)")
@@ -228,15 +229,37 @@ except OSError as exc:
         "Use a resolvable hostname, /etc/hosts entry, or DHCP-reserved IP."
     )
 addrs = []
-for fam, _t, _p, _c, sa in infos:
-    ip = sa[0]
+for _fam, _t, _p, _c, sa in infos:
+    ip = sa[0].split("%", 1)[0]
     if ip not in addrs:
         addrs.append(ip)
 print(f"[ok] resolved {host} -> {', '.join(addrs)}")
-if all(a.startswith("fe80:") for a in addrs):
-    print(
-        f"WARN: {host} resolved only to IPv6 link-local addresses ({', '.join(addrs)}); "
-        "verify IPv4 resolution (e.g. DHCP reservation or /etc/hosts) if connectivity fails."
+
+parsed_ips = [ipaddress.ip_address(a) for a in addrs]
+explicit_local = host.lower() in ("localhost", "127.0.0.1", "::1")
+
+if not explicit_local and any(ip.is_loopback for ip in parsed_ips):
+    raise SystemExit(
+        f"ERROR: hostname {host!r} resolved to loopback ({', '.join(addrs)}). "
+        "Refusing to send PGIS Bearer token to loopback! "
+        "Fix Avahi (allow-interfaces=<lan-iface> in /etc/avahi/avahi-daemon.conf) "
+        "or pass a LAN IP / /etc/hosts hostname."
+    )
+
+if all(ip.is_link_local for ip in parsed_ips):
+    raise SystemExit(
+        f"ERROR: hostname {host!r} resolved only to link-local addresses ({', '.join(addrs)}). "
+        "Ensure IPv4 resolution (Avahi allow-interfaces=<lan-iface>, DHCP reservation, or /etc/hosts)."
+    )
+
+docker_bridge_nets = [ipaddress.ip_network(f"172.{o}.0.0/16") for o in range(17, 32)]
+if host.lower().endswith(".local") and any(
+    isinstance(ip, ipaddress.IPv4Address) and any(ip in net for net in docker_bridge_nets)
+    for ip in parsed_ips
+):
+    raise SystemExit(
+        f"ERROR: mDNS hostname {host!r} resolved to Docker bridge subnet ({', '.join(addrs)}). "
+        "Restrict Avahi on the server host with allow-interfaces=<lan-iface> in /etc/avahi/avahi-daemon.conf."
     )
 PY
 

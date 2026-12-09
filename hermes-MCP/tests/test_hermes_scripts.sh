@@ -147,6 +147,14 @@ fi
 [[ ! -e "${H_BADTOK}/.env" && ! -e "${H_BADTOK}/config.yaml" ]] || fail "installer mutated files on 401 token"
 pass "Invalid token fails fast against /api/capabilities before writing files"
 
+# 9b. R12: non-localhost host resolving to loopback fails closed in Step 0 preflight
+if lb_out="$(printf '%s\n' "${TOKEN}" | bash "${SCRIPTS}/install_hermes_client.sh" \
+  --url "http://127.0.0.2:${PORT}" --token-stdin --ref --local --hermes-home "${H_BADTOK}" --dry-run 2>&1)"; then
+  fail "installer should reject non-localhost host resolving to loopback"
+fi
+grep -q 'Refusing to send PGIS Bearer token to loopback' <<<"${lb_out}" || fail "expected loopback refusal, got: ${lb_out}"
+pass "Step 0 preflight fails closed on non-localhost loopback resolution (R12)"
+
 # 10. Verifier security gates: C3 redaction, C5 whole-file scan, C6 perms, C9 duplicates, F2 401, F3 stale skill
 # C6: permissive .env fails by default, passes with --lenient
 chmod 644 "${H_FRESH}/.env"

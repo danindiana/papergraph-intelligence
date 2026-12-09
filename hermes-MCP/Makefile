@@ -44,14 +44,15 @@ diagrams/%.svg: diagrams/%.dot
 diagrams/%.png: diagrams/%.dot
 	dot -Tpng -Gdpi=180 $< -o $@
 
-## Run shellcheck, YAML validation, DOT round-trip, and pin-sync verification
+## Run shellcheck, YAML validation, sample-YAML drift check, DOT round-trip, and pin-sync verification
 lint: check-pin
 	shellcheck -S style scripts/*.sh tests/*.sh
 	$(PYTHON) -c "import glob, yaml; [yaml.safe_load(open(p, encoding='utf-8')) for p in glob.glob('config/*.yaml')]"
+	PYTHONPATH=.. $(PYTHON) -c "import yaml; from pgis.config import render_hermes_config_yaml; sample = yaml.safe_load(open('config/hermes_mcp_papergraph.yaml', encoding='utf-8')); expected = yaml.safe_load(render_hermes_config_yaml('http://worlock.local:8787/mcp')); assert sample == expected, f'config/hermes_mcp_papergraph.yaml drifted from render_hermes_config_yaml(): {sample} != {expected}'"
 	for f in diagrams/*.dot; do dot -Tsvg "$$f" > /dev/null; done
 
 ## Run automated hermes-MCP provisioning and verification tests
 test:
 	bash tests/test_hermes_scripts.sh
 
-all: lint test
+all: lint check-deployed-units test

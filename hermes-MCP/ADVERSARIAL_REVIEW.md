@@ -9,6 +9,11 @@
 > re-review — including runtime reproduction, a live verifier run, and both new test
 > suites — is in **§6. Round 2**, which records what was confirmed fixed and **ten new
 > findings**, one of them a confirmed High-severity regression (**R1**).
+>
+> **Round 3 (2026-12-09, @ `f9404f5`):** all ten round-2 findings verified fixed, several
+> beyond scope. **§7. Round 3** records the verification and **six residual findings** —
+> none High, and the most consequential (**R12**) lives in host mDNS configuration rather
+> than in this repository.
 
 ---
 
@@ -1745,3 +1750,295 @@ fail-closed defaults with import-time enforcement, the second for treating "is i
 and "does it actually run in CI?" as part of the change rather than after it.
 
 None of the round-2 findings reopens a round-1 security hole.
+
+---
+
+# 7. Round 3 — Re-review of `f9404f5`
+
+**Reviewed:** `f9404f5` ("fix(pgis,hermes-MCP): address Round-2 adversarial review findings (R1-R10)")
+**Diff:** 20 files, +789 / −81
+**Method:** read the full diff; re-ran the **R1** runtime reproduction; audited all 15 tool
+annotation sets; simulated a minimal CI environment with an import blocker; ran the full
+pytest suite (109 passed, 6 xfailed), `tests/test_hermes_scripts.sh` (10/10), `make lint`,
+`make check-deployed-units`; inspected the live hardened `systemd` unit, the live
+`/api/status` telemetry, and real `anomaly_reports` rows; queried mDNS directly with
+`avahi-resolve` / `avahi-browse`.
+
+## 7.1 Round-2 Findings — All Confirmed Fixed
+
+| ID | Verification |
+| :-- | :-- |
+| **R1** | Both stray guards deleted. Re-ran the reproduction: under `readonly=True`, `POST /api/context` → **200**, `POST /api/query` → **200**, `POST /api/anomalies` → **403**. Read-only mode now means what it says. |
+| **R2** | Fixed better than recommended. All 15 tools now declare all four MCP hints (`readOnlyHint`/`destructiveHint`/`idempotentHint`/`openWorldHint`); the filter is fail-closed (`.get("readOnlyHint", False) is True`); an import-time `RuntimeError` lists any tool missing the annotation; and `dispatch_tool` now rejects **any** non-read-only tool in read-only mode via `READONLY_TOOL_NAME_SET`, not just `report_anomaly` by name. Audited: 14 read-only, 1 excluded (`report_anomaly`). Note the manifest digest hashes only names + schema properties, so adding annotations did **not** churn `tool_manifest_version` — existing client sessions were not needlessly invalidated. |
+| **R3** | `_neutralize_tree()` applied to the structured packet before return, feeding the same `forged_counter`. Plus the suggested telemetry routing: `TelemetryStore.record_forged_sentinels()` with a 25-event ring buffer, surfaced in `/api/status` as `forged_sentinels_detected` + `recent_forged_sentinel_events` (tool, query preview, client IP). Live: `forged_sentinels_detected = 0`. |
+| **R4** | Resolved more thoroughly than suggested — migrated to the hardened **system** unit rather than patching the user unit. `/etc/systemd/system/pgis.service` is byte-identical to `configs/pgis-system.service`, `enabled`, `active`, with `EnvironmentFiles=/home/jeb/.config/paper_processor/pgis.env (ignore_errors=no)`, `ProtectSystem=strict`, `NoNewPrivileges=yes`. The stale user unit was removed, so there is no duplicate. **The sandbox was validated in production**: `ReadWritePaths` covers the data dir, and an anomaly row written at `2026-12-09T05:51:50Z` — after the 23:49 install — proves `report_anomaly` still writes under `ProtectSystem=strict` + `ProtectHome=read-only`. A `make check-deployed-units` drift target was added and passes. |
+| **R5** | Module-level `pgis.server` import removed; CI now installs `fastapi httpx uvicorn pydantic anyio neo4j`; `requirements.txt` declares the five previously-undeclared runtime deps. Simulated a minimal env: the file collects and the HTTP test skips cleanly via `importorskip` instead of taking the suite down. |
+| **R6** | Coherent now — README is 4 `http://` to 1 `https://` (the remaining one is the §9 TLS hardening section), the sample YAML is `http://`, and both script defaults are `http://`, with `--cacert` documented as the opt-in upgrade. |
+| **R7** | Partially fixed — a step-0 resolution preflight now prints `[ok] resolved <host> -> <addrs>` and warns on IPv6-link-local-only. It does not catch the two cases that actually occur here; see **R12**. |
+| **R8** | Fixed at the root: `render_hermes_config_yaml()` in `pgis/config.py` is now the single source for the snippet, used by both the CLI and `/api/hermes-config`. Both emit `timeout: 120`. |
+| **R9** | All three: `--readonly` added to `pgis serve` (correct precedence — the flag overrides env only when passed); `--token-stdin` prompts with `read -rs` on a TTY; `--local` warns on digest drift from the pin; `TF_MODE` guarded against empty. |
+| **R10** | Read-path assertions added — `test_g2_g5_g6_r1_r10_and_readonly_http_endpoints` now asserts writes blocked **and** `/api/context` + `/api/query` still succeeding under `PGIS_READONLY=1`. |
+
+All suites green: 109 passed / 6 xfailed, 10/10 script groups, `make lint` clean,
+`check-pin` and `check-deployed-units` both pass.
+
+---
+
+## 7.2 Residual Findings
+
+| ID | Sev | Finding |
+| :-- | :-- | :-- |
+| **R12** | Medium | `worlock.local` is multi-homed to loopback and five Docker bridges; the new preflight warns only on the one case that does *not* occur here |
+| **R11** | Low | `anomaly_reports` now mixes timestamp epochs — `created_at` UTC, `updated_at` naive local |
+| **R13** | Low | `check-deployed-units` is not wired into `lint`/`all`, so the drift guard must be remembered |
+| **R14** | Low | `config/hermes_mcp_papergraph.yaml` is a third hand-maintained copy of the Hermes snippet |
+| **R15** | Info | `forged_sentinel_count` can double-count one corpus string (rendered line + structured mirror) |
+| **R16** | Info | A read-only violation through `/api/query` would surface as 500, not 403 — currently unreachable |
+
+---
+
+### R12 · Medium · `worlock.local` resolves to addresses no LAN client can use
+
+The hostname default (**H2**) and the resolution preflight (**R7**) were both the right
+moves, but the underlying mDNS publication is misconfigured, and the preflight guards the
+wrong variant.
+
+`/etc/avahi/avahi-daemon.conf` sets no `allow-interfaces` / `deny-interfaces`, so avahi
+registers address records on **every** interface:
+
+```
+$ sudo journalctl -u avahi-daemon | grep "Registering new address record"
+… for 172.17.0.1 on docker0.IPv4.
+… for 172.19.0.1 on br-9c7e8d3029da.IPv4.
+… for 172.20.0.1 on br-dc8c89c438f1.IPv4.
+… for 172.18.0.1 on br-04a4f8b2de29.IPv4.
+```
+
+And the IPv4 answer a client would actually receive is loopback:
+
+```
+$ avahi-resolve -4 -n worlock.local
+worlock.local	127.0.0.1
+
+$ avahi-resolve -a 192.168.1.85
+192.168.1.85	worlock          # ← bare name, not worlock.local
+
+$ avahi-browse -art | grep -i worlock
++     lo IPv4 worlock    _nut._tcp    local      # ← only on loopback
+```
+
+So `worlock.local` is multi-homed across at least `127.0.0.1`, four Docker bridge addresses,
+two `fe80::` link-locals, and `192.168.1.85` — and a client gets a non-deterministic pick.
+Most of those are useless from `smduck`: the Docker ranges are host-local, and `127.0.0.1`
+is the client itself.
+
+The step-0 preflight (`install_hermes_client.sh:236`) only fires when **all** resolved
+addresses are link-local:
+
+```python
+if all(a.startswith("fe80:") for a in addrs):
+```
+
+Loopback and `172.17–172.20` pass silently. The failure then presents as either a confusing
+"connection refused" or — worse — a successful connection to whatever is listening on the
+*client's* own `:8787`, which would receive the PGIS bearer token. That is a quiet
+token-disclosure shape, not just a connectivity annoyance.
+
+I could not test from `smduck` directly: SSH was unreachable on both `.205` (the stale
+`~/.ssh/config` entry) and `.138` during this review, even though the anomaly table shows it
+actively calling PGIS at `2026-12-09T05:51:50Z`. Incidentally, that table records
+`reporter_id` values for **both** `mcp:192.168.1.205` and `mcp:192.168.1.138` — the client's
+own address drifted mid-corpus, which is the same DHCP churn the hostname default was meant
+to escape.
+
+**Fix (host — the real one).** Restrict mDNS to the LAN interface:
+
+```bash
+sudo tee -a /etc/avahi/avahi-daemon.conf >/dev/null <<'EOF'
+# Publish only on the LAN interface; Docker bridges and loopback must not answer worlock.local
+allow-interfaces=enp9s0
+EOF
+sudo systemctl restart avahi-daemon
+avahi-resolve -4 -n worlock.local        # expect: worlock.local  192.168.1.85
+```
+
+Note `enp9s0` has itself been renamed twice on this host, so a `.link` file pinning the
+interface name (or a `deny-interfaces=lo,docker0,br-*` formulation) is the more durable
+version.
+
+**Fix (preflight — catch it next time).** Extend the existing block to reject addresses that
+cannot reach a remote host:
+
+```python
+import ipaddress
+remote = host not in ("localhost", "127.0.0.1", "::1")
+unusable = []
+for a in addrs:
+    try:
+        ipa = ipaddress.ip_address(a.split("%")[0])
+    except ValueError:
+        continue
+    if not remote:
+        continue
+    if ipa.is_loopback:
+        unusable.append(f"{a} (loopback — would connect to this machine, not the server)")
+    elif a.startswith(("172.17.", "172.18.", "172.19.", "172.20.")):
+        unusable.append(f"{a} (Docker bridge — not routable from other hosts)")
+if unusable:
+    raise SystemExit(
+        f"ERROR: {host} resolves to unusable address(es): {'; '.join(unusable)}\n"
+        "mDNS is likely publishing every local interface. Set allow-interfaces= in\n"
+        "/etc/avahi/avahi-daemon.conf on the server, or use an /etc/hosts entry / reserved IP."
+    )
+```
+
+A `WARN` is not enough here — connecting to your own loopback with a bearer token in hand
+should stop the install.
+
+---
+
+### R11 · Low · `anomaly_reports` now mixes timestamp epochs
+
+The **G8** fix correctly switched the rate-limit window to UTC, and within
+`submit_anomaly_report` it is fully self-consistent — `ts = now_utc_iso()` is used for both
+`created_at` and `updated_at`, and `hour_ago = now_utc_iso(-3600.0)` compares against the
+same format. The security-relevant half is right.
+
+But the sibling write path was not updated. `paper_consolidator/store.py:3597-3598`:
+
+```python
+"UPDATE anomaly_reports SET disposition = ?, disposition_notes = ?, updated_at = ? WHERE report_id = ?",
+(disposition, notes[:1000], now_iso(), report_id),      # ← naive local time
+```
+
+`now_iso()` is `time.strftime("%Y-%m-%dT%H:%M:%S")` — local, no suffix. So triaging a report
+on this host (UTC−6) stamps `updated_at` roughly **six hours before** its own `created_at`,
+making the row look as though it was updated before it existed. Any time-to-disposition
+metric or `ORDER BY updated_at` audit timeline is wrong.
+
+The live table shows the split plainly:
+
+```
+2026-12-09T05:51:50Z   mcp:192.168.1.138    provenance_mismatch      ← now_utc_iso
+2026-12-08T19:29:07    mcp:192.168.1.205    provenance_mismatch      ← now_iso (legacy)
+```
+
+Counts across the store: **27 `now_iso()` call sites vs 3 `now_utc_iso()`**. `anomaly_reports`
+is now the only UTC island in an otherwise local-time schema, so cross-table correlation
+(e.g. an anomaly lead against `activity_log`) silently compares different epochs.
+
+`hour_ago` is the only time-window *comparison* in the file, and it is correct — so this is a
+data-integrity and observability defect, not a limiter bypass.
+
+**Fix.** Line 3598 → `now_utc_iso()`. Then pick one epoch store-wide: migrate the remaining
+26 sites with a one-time backfill, or if that is too invasive, redefine `now_iso()` as an
+alias for `now_utc_iso()` so no future call site can choose wrong. Mixed-epoch timestamps in
+one schema are the kind of thing that is cheap now and archaeology later.
+
+---
+
+### R13 · Low · The drift guard has to be remembered
+
+`make check-deployed-units` was added, works, and passes. But it is absent from both `lint`
+and `all`:
+
+```make
+lint: check-pin
+	shellcheck -S style scripts/*.sh tests/*.sh
+	…
+all: lint test
+```
+
+So the guard against "someone forgot to deploy the unit" itself depends on someone
+remembering to run it — the same failure mode that produced **R4**. The target is already
+safe to run anywhere (both branches are `if [ -f ]`-guarded and it exits 0 when no unit is
+installed, as in CI).
+
+**Fix.** `all: lint test check-deployed-units`, and mention it in the §9 deployment steps
+right after `systemctl enable --now`.
+
+---
+
+### R14 · Low · A third copy of the Hermes snippet
+
+`render_hermes_config_yaml()` correctly collapsed the CLI and REST copies into one
+(**R8**). `config/hermes_mcp_papergraph.yaml` remains a third, hand-maintained copy. It
+cannot be fully generated — it carries explanatory comments that are the point of a sample
+file — but its values can be asserted. `sync_pin.py` already does exactly this kind of
+cross-file consistency check for the skill pin.
+
+**Fix.** Extend `sync_pin.py --check` to assert that the sample's `connect_timeout:` and
+`timeout:` match `DEFAULT_HERMES_CONNECT_TIMEOUT` / `DEFAULT_HERMES_TIMEOUT`, so the sample
+cannot drift from the server's own recommendation the way `timeout: 30` did.
+
+---
+
+### R15 · Info · `forged_sentinel_count` is a neutralization count, not a payload count
+
+Both the per-field `_n()`/`_c()` calls and the final `_neutralize_tree()` increment the same
+`forged_counter`. A corpus string that appears in a rendered line *and* as a structured field
+is counted in both passes, so the number over-reports relative to "distinct forged sentinels
+in the corpus". Harmless — arguably desirable — for an alerting threshold, but worth one line
+of docstring so nobody later reads it as a payload census.
+
+---
+
+### R16 · Info · Latent: a read-only violation via REST would be a 500
+
+`dispatch_tool` raises `PermissionError` for non-read-only tools, which is correct for the
+MCP path (caught at `mcp_server.py:1005` and returned as a JSON-RPC result). On the REST
+path, `/api/query` wraps dispatch in `except Exception as exc: raise HTTPException(500, …)`,
+so the same violation would surface as a 500 rather than the 403 that `/api/anomalies`
+returns.
+
+Unreachable today — `/api/query`'s dispatch table covers only the 14 read tools and falls
+through to `build_context`, so no write tool can be named through it. Worth a narrow
+`except PermissionError: raise HTTPException(403, str(exc))` ahead of the generic handler, so
+the behavior is already correct if a write tool is ever added to that table.
+
+---
+
+## 7.3 Round-3 Action Plan
+
+1. **R12** `allow-interfaces=enp9s0` in `/etc/avahi/avahi-daemon.conf`, restart avahi, confirm `avahi-resolve -4 -n worlock.local` → `192.168.1.85`; then extend the step-0 preflight to **fail** on loopback / Docker-bridge resolution.
+2. **R11** `now_utc_iso()` at `store.py:3598`; decide on one epoch store-wide.
+3. **R13** Add `check-deployed-units` to `all`.
+4. **R14** Assert the sample YAML's timeouts in `sync_pin.py --check`.
+5. **R15 / R16** One docstring line; one `except PermissionError` clause.
+
+Worth confirming separately, since `smduck` was unreachable throughout this review:
+
+```bash
+ssh smduck 'getent ahostsv4 worlock.local; \
+  curl -fsS --connect-timeout 6 -w " -> %{remote_ip}\n" http://worlock.local:8787/health'
+```
+
+Also note the `~/.ssh/config` entry for `smduck` still points at `192.168.1.205`, while the
+host is answering MCP calls from `192.168.1.138`.
+
+---
+
+## 7.4 Assessment
+
+Ten of ten round-2 findings fixed, four of them beyond what was asked: **R2** got
+import-time enforcement plus a generic dispatch-level check rather than the per-tool
+`if` that was suggested; **R3** got the telemetry routing that was only floated as an
+aside; **R4** was resolved by migrating to the hardened system unit instead of patching the
+stale user unit, and the sandbox was then validated in production by a real anomaly write
+landing under `ProtectSystem=strict`; **R8** was fixed at the root with a single
+`render_hermes_config_yaml()` rather than by editing the one line reported.
+
+The round-2 pattern — *features guarded by hand rather than by construction* — has been
+addressed structurally rather than case by case. `readOnlyHint` is now enforced at import,
+so the next tool added without it cannot ship. `check-pin`, `check-deployed-units`, and the
+resolution preflight all convert previously-silent drift into visible failures. That is the
+right direction of travel, and it is why round 3 is short.
+
+The residual findings are small and mostly mechanical. The one worth acting on, **R12**, is
+not a code defect at all — it is host mDNS configuration that makes a correct code change
+(the hostname default) behave worse than the hardcoded IP it replaced. It also illustrates
+the limit of this kind of review: the preflight added in round 2 guarded the failure mode I
+hypothesized, not the one the network actually exhibits. Testing the default against a real
+client — which I was unable to do in either round — remains the only way to close it.
+
+No round-1 or round-2 security finding has reopened.

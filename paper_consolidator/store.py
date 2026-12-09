@@ -3595,7 +3595,7 @@ class ConsolidationStore:
         try:
             cur = conn.execute(
                 "UPDATE anomaly_reports SET disposition = ?, disposition_notes = ?, updated_at = ? WHERE report_id = ?",
-                (disposition, notes[:1000], now_iso(), report_id),
+                (disposition, notes[:1000], now_utc_iso(), report_id),
             )
             conn.commit()
             return cur.rowcount > 0
