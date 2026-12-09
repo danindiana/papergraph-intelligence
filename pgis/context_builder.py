@@ -47,6 +47,17 @@ def neutralize_sentinels(text: str, counter: list[int] | None = None) -> str:
     return cleaned
 
 
+def _neutralize_tree(obj: Any, counter: list[int]) -> Any:
+    """Recursively neutralize forged sentinels across structured packet mirrors."""
+    if isinstance(obj, str):
+        return neutralize_sentinels(obj, counter)
+    if isinstance(obj, list):
+        return [_neutralize_tree(item, counter) for item in obj]
+    if isinstance(obj, dict):
+        return {k: _neutralize_tree(v, counter) for k, v in obj.items()}
+    return obj
+
+
 def estimate_tokens(text: str) -> int:
     """Conservative model-agnostic token count estimator (CPU-only, zero GPU cost)."""
     if not text:
@@ -658,9 +669,21 @@ def build_knowledge_packet(
         if estimate_tokens(body_text) > body_budget:
             body_text = truncate_to_tokens(body_text, body_budget)
 
-    # Defense-in-depth choke point: neutralize any forged sentinels across the assembled body
-    # before wrapping with the per-request nonced boundary markers.
+    # Defense-in-depth choke point: neutralize any forged sentinels across BOTH
+    # the rendered body text and the structured packet mirror (R3) before returning.
     body_text = neutralize_sentinels(body_text, forged_counter)
+    structured_packet = _neutralize_tree(
+        {
+            "C_concepts": C_items,
+            "M_mechanisms": M_items,
+            "E_evidence": E_items,
+            "R_relationships": R_items,
+            "A_assumptions": A_items,
+            "L_limitations": L_items,
+            "P_provenance": P_items,
+        },
+        forged_counter,
+    )
     if forged_counter[0] > 0:
         logger.warning(
             "Neutralized %d forged untrusted-corpus sentinel(s) while building packet for query=%r",
@@ -680,14 +703,6 @@ def build_knowledge_packet(
         "freshness": freshness,
         "boundary_nonce": nonce,
         "forged_sentinel_count": forged_counter[0],
-        "packet": {
-            "C_concepts": C_items,
-            "M_mechanisms": M_items,
-            "E_evidence": E_items,
-            "R_relationships": R_items,
-            "A_assumptions": A_items,
-            "L_limitations": L_items,
-            "P_provenance": P_items,
-        },
+        "packet": structured_packet,
         "context_text": context_text,
     }

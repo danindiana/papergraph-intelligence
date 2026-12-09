@@ -56,6 +56,8 @@ class TelemetryStore:
         self.queries_served = 0
         self.errors_count = 0
         self.cache_hits = 0
+        self.forged_sentinels_detected = 0
+        self._forged_events: deque[dict] = deque(maxlen=25)
         self._latencies: deque[float] = deque(maxlen=200)
         self._recent: deque[RequestEvent] = deque(maxlen=max_recent)
         self._sessions: dict[str, ClientSessionInfo] = {}
@@ -91,6 +93,28 @@ class TelemetryStore:
                 self.cache_hits += 1
             self._latencies.append(latency_ms)
             self._recent.appendleft(evt)
+
+    def record_forged_sentinels(
+        self,
+        count: int,
+        *,
+        tool: str = "build_context",
+        query_preview: str = "",
+        client_ip: str = "unknown",
+    ) -> None:
+        if count <= 0:
+            return
+        with self._lock:
+            self.forged_sentinels_detected += int(count)
+            self._forged_events.appendleft(
+                {
+                    "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                    "count": int(count),
+                    "tool": tool,
+                    "query_preview": (query_preview or "")[:90],
+                    "client_ip": client_ip,
+                }
+            )
 
     def touch_session(
         self, session_id: str, client_ip: str, client_name: str = ""
@@ -182,6 +206,8 @@ class TelemetryStore:
                 "queries_served": self.queries_served,
                 "errors_count": self.errors_count,
                 "cache_hits": self.cache_hits,
+                "forged_sentinels_detected": self.forged_sentinels_detected,
+                "recent_forged_sentinel_events": list(self._forged_events)[:10],
                 "latency_ms": {
                     "last": round(last_ms, 1),
                     "avg": round(avg_ms, 1),

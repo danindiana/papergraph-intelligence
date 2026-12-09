@@ -163,7 +163,7 @@
 <polyline fill="none" stroke="#7fff00" stroke-width="2" points="279,-524 273,-524 "/>
 <text text-anchor="middle" x="147.5" y="-517.6" font-family="Courier New" font-size="10.50" fill="#7fff00">~/.hermes/config.yaml</text>
 <text text-anchor="middle" x="147.5" y="-505.6" font-family="Courier New" font-size="10.50" fill="#7fff00">mcp_servers.papergraph:</text>
-<text text-anchor="middle" x="147.5" y="-493.6" font-family="Courier New" font-size="10.50" fill="#7fff00"> &#160;url: https://worlock.local:8787/mcp</text>
+<text text-anchor="middle" x="147.5" y="-493.6" font-family="Courier New" font-size="10.50" fill="#7fff00"> &#160;url: http(s)://worlock.local:8787/mcp</text>
 <text text-anchor="middle" x="147.5" y="-481.6" font-family="Courier New" font-size="10.50" fill="#7fff00"> &#160;Authorization: Bearer ${PGIS_API_TOKEN}</text>
 <text text-anchor="middle" x="147.5" y="-469.6" font-family="Courier New" font-size="10.50" fill="#7fff00"> &#160;timeout: 120</text>
 </g>

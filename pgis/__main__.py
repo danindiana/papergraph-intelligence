@@ -7,7 +7,7 @@ import json
 
 import httpx
 
-from pgis.config import PGISConfig
+from pgis.config import PGISConfig, render_hermes_config_yaml
 from pgis.server import run_server
 
 
@@ -38,6 +38,11 @@ def main() -> int:
         "--no-ensure-indexes",
         action="store_true",
         help="Skip Neo4j fulltext index existence check on startup.",
+    )
+    p_serve.add_argument(
+        "--readonly",
+        action="store_true",
+        help="Disable write tools (report_anomaly / POST /api/anomalies); equivalent to PGIS_READONLY=1.",
     )
 
     p_status = sub.add_parser(
@@ -87,6 +92,7 @@ def main() -> int:
             ssl_certfile=getattr(args, "ssl_certfile", None),
             ssl_keyfile=getattr(args, "ssl_keyfile", None),
             ensure_fulltext_indexes=not getattr(args, "no_ensure_indexes", False),
+            readonly=True if getattr(args, "readonly", False) else None,
         )
         run_server(cfg)
         return 0
@@ -115,13 +121,7 @@ def main() -> int:
         print("1. Copy the PGIS token to the Hermes client environment:")
         print('   export PGIS_API_TOKEN="<token from server pgis.token>"\n')
         print("2. Add to ~/.hermes/config.yaml on each LAN Hermes client:")
-        print("mcp_servers:")
-        print("  papergraph:")
-        print(f"    url: {urls['lan_mcp']}")
-        print("    headers:")
-        print('      Authorization: "Bearer ${PGIS_API_TOKEN}"')
-        print("    connect_timeout: 15")
-        print("    timeout: 30\n")
+        print(render_hermes_config_yaml(urls["lan_mcp"]))
         print("3. Or register via CLI:")
         print(f"   hermes mcp add papergraph --url {urls['lan_mcp']} --auth header")
         print("   hermes mcp test papergraph")

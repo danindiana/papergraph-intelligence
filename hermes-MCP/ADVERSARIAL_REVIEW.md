@@ -5,6 +5,11 @@
 **Date:** 2026-12-08
 **Posture:** adversarial — assume the operator pastes commands from the README verbatim, assume a hostile LAN, assume the corpus contains attacker-authored text.
 
+> **Round 2 (2026-12-08, @ `2c06472`):** all Phase 1–3 items below were remediated. The
+> re-review — including runtime reproduction, a live verifier run, and both new test
+> suites — is in **§6. Round 2**, which records what was confirmed fixed and **ten new
+> findings**, one of them a confirmed High-severity regression (**R1**).
+
 ---
 
 ## 0. Scope & Method
@@ -1259,3 +1264,484 @@ Worth recording, since the rest of this document is adversarial by construction:
   support, and clean `shellcheck -S warning` output.
 - **The diagrams are real engineering documentation**, with DOT sources committed alongside
   the rendered output — stale (**A3**) but regenerable, which is the property that matters.
+
+---
+
+# 6. Round 2 — Re-review of `2c06472`
+
+**Reviewed:** `2c06472` ("security(hermes-MCP,pgis): remediate adversarial review findings (Phases 1-3)")
+**Diff:** 36 files, +4,656 / −1,041
+**Method:** read the full diff; ran `shellcheck -S style` (clean), `make -C hermes-MCP check-pin` (pass),
+`tests/test_hermes_scripts.sh` (10/10 pass), `tests/test_pgis_security_hardening.py` (5/5 pass), and
+`verify_hermes_mcp.sh` against the live server (6/6 PASS); reproduced **R1** at runtime; inspected the
+live deployment state on `worlock`.
+
+## 6.1 Confirmed Fixed
+
+| ID | Verification |
+| :-- | :-- |
+| **A1** | Pin is `0643b2d` / v0.3.2 / 85 lines / `93a4f033…adca5d` in both scripts and the README, kept in sync by `scripts/sync_pin.py` + `make pin`/`check-pin`, enforced in CI. **Live client confirmed upgraded** — the verifier now reports `version=0.3.2, lines=85`. |
+| **A2** | Gate 5 reads `/api/capabilities` and diffs the server manifest against Hermes' discovered tools. Live run: `server advertises 15 tools (manifest=pgis-tools-0.3.0-07e7d95ffb)` → `Hermes client discovered all 15/15 tools`. The hardcoded 8-tool list is gone. |
+| **A3** | README documents 15 tools, the full endpoint list, and `K_q = (C,M,E,R,A,L,P)`; all four diagrams regenerated. |
+| **A4** | "15 tools (14 read-only + 1 quarantined-write `report_anomaly`)" throughout, plus a real `PGIS_READONLY=1` mode that drops the tool from the manifest *and* blocks it at dispatch. Exceeds the recommendation — see **R1**/**R2** for the implementation defects. |
+| **A5** | `/health` trimmed; README expectation matches. |
+| **B1** | Digest verified **before** `install`, fail-closed on unverified remote refs, `ALLOW_UNVERIFIED=1` as explicit opt-out, empty-file and frontmatter sanity checks, `--proto '=https' --tlsv1.2`. Tested: mismatched digest aborts without touching disk. |
+| **B2** | Ref regex + `..` rejection, `-h/--help` handled, `mkdir` deferred until after verification. |
+| **B3** | `.bak-<ts>` backups, uniform `install -m 0644`, temp file moved out of the target directory. |
+| **C1** | Plaintext-HTTP warning for non-localhost targets; TLS documented and wired (`--ca-cert`, `PGIS_SSL_*` in `pgis.env.example`). See **R6** on the resulting http/https incoherence. |
+| **C2** | `--token-stdin`, `--token-file`, `$PGIS_API_TOKEN`, TTY prompt, and a warning when `--token` is used. README recommends stdin. |
+| **C3** | Failure message now reports a shape, not the value. Covered by a test. |
+| **C4** | No bare `assert` remains in either script's security path. Tested explicitly under `PYTHONOPTIMIZE=1`. |
+| **C5** | Whole-file `pgis_` scan with line numbers, alongside the structural check. |
+| **C6** | Mode + ownership + directory-chain checks, failing by default with `--lenient` to downgrade. |
+| **C7** | Prefix is now a warning, not a failure. |
+| **C8** | CR/LF/tab/quote/bracket stripping, 16-char minimum, prefix warning, and validation against `/api/capabilities` before persisting. |
+| **C9** | Duplicate `PGIS_API_TOKEN=` lines are a hard failure. Covered by a test. |
+| **D1** | Comment-preserving splice + `.bak-<ts>` + `mkstemp` atomic write. Tested: all comments and sibling servers survive, and an idempotent re-run leaves the file **byte-identical with no spurious backup**. |
+| **D2** | Read-only YAML preflight before any mutation; `yaml.YAMLError` → one-line actionable message. Tested. |
+| **D3** | Step 0 checks `curl`, `python3`, `sha256sum`, `install`, PyYAML, and both sibling scripts. |
+| **D4** | `tempfile.mkstemp(prefix=".env.pgis.", dir=…)`. |
+| **D5** | `--dry-run` on both scripts (tested: mutates zero files); rollback documented in the closing block. |
+| **E1** | `sed -n '2,${/^#/!q;s/^# \{0,1\}//p;}'`. Verified: no shell code in any `--help`. |
+| **E2** | `need_val()` on every value-taking option. Tested. |
+| **E3** | Trailing slashes normalized. Tested. |
+| **E4** | Closing "Next steps" block instructs `hermes mcp reconnect papergraph`. |
+| **F1** | Structural markers (`untrusted_delimiters`, `provenance_section`) now fail the gate; query derived dynamically — the live run picked `'De-Diffusion Training'` and hit all six markers. |
+| **F2** | 401 / `URLError` produce targeted remediation text. |
+| **F3** | `--min-skill` gate, default `0.3.2`. This is the check that would have caught **A1**. |
+| **F4** | Superseded by the manifest diff. |
+| **F5** | Per-gate `PASS/WARN/FAIL` summary + `--json`. |
+| **G1** | Per-request nonce boundaries + `neutralize_sentinels()` on every rendered corpus field + a whole-body choke point after truncation + a `logger.warning` + `forged_sentinel_count` in the response. Correct ordering (neutralize *after* truncate). Coverage gap in the structured mirror — see **R3**. |
+| **G2** | `_is_proxied()` over five proxy headers blocks the localhost bypass; `/api/consolidation/control` now requires direct non-proxied localhost **and** a token (optionally a separate `PGIS_CONTROL_TOKEN`). |
+| **G3** | `DEFAULT_NEO4J_PASSWORD` deleted; `from_env(require_neo4j_password=True)` raises `SystemExit`; `serve` enforces it while client subcommands opt out. Correct split. Deployment hazard — see **R4**. |
+| **G4** | README adds the `wgpia0` deny, `ufw status` / `ss -ltnp` verification, and the bridge-mode `DOCKER-USER` caveat. |
+| **G5** | `/health` → `{"status":"ok","service":"pgis"}`; manifest moved behind auth. |
+| **G6** | `_constant_time_token_eq()` encodes to UTF-8 bytes and swallows exceptions. Non-ASCII tokens now 401, not 500. |
+| **G7** | `_enforce_token_file_mode()` re-asserts 0600 with a warning; `MIN_RECOMMENDED_TOKEN_LEN = 24` entropy warning on all three token sources. |
+| **G8** | `BEGIN IMMEDIATE` + `ON CONFLICT DO NOTHING`; UTC rate window. Concurrency covered by a `ThreadPoolExecutor` test. |
+| **H1** | Linger documented as a prerequisite, `network-online.target` annotated as a no-op, `StartLimitIntervalSec`/`Burst`, `ExecStartPre` waiting on the DB path *and* Bolt, `NoNewPrivileges`/`PrivateTmp`/`MemoryMax`, `EnvironmentFile=`, plus a hardened system unit at `configs/pgis-system.service`. Linger is `yes` on this host. |
+| **H2** | Default is now a hostname. Resolution caveat — see **R7**. |
+| **H3** | Sample and `/api/hermes-config` now `timeout: 120`. One path missed — see **R8**. |
+| **H4** | `.gitignore` covers packet JSON; `--save-packet` writes 0600 (tested). |
+| **H5** | `make lint test`, `tests/test_hermes_scripts.sh` (10 groups), `tests/pgis_stub.py`, `tests/test_pgis_security_hardening.py`, and a CI job. Collection gap — see **R5**. |
+
+Every Phase 1–3 item is addressed. The remaining notes are defects in the new code.
+
+---
+
+## 6.2 New Findings
+
+| ID | Sev | Finding |
+| :-- | :-- | :-- |
+| **R1** | **High** | `PGIS_READONLY=1` returns 403 from `/api/context` and `/api/query` — the two primary **read** endpoints — with an anomaly-submission error message |
+| **R2** | Medium | 14 of 15 tools declare no `annotations`; the read-only filter is fail-open on the `readOnlyHint` default |
+| **R3** | Medium | Sentinel neutralization covers the rendered text but not the structured `packet` mirror returned alongside it |
+| **R4** | Medium | The installed systemd unit is stale and has no `EnvironmentFile=`; combined with the new fail-closed `NEO4J_PASSWORD`, PGIS will not come back after a reboot |
+| **R5** | Medium | The new security tests cannot collect in CI — unguarded module-level `pgis.server` import plus missing CI dependencies |
+| **R6** | Low | Docs and the sample YAML are `https://`-only while both script defaults are `http://` and TLS ships commented out |
+| **R7** | Low | `worlock.local` resolves to IPv6 link-local / loopback here and is unverified from a LAN client |
+| **R8** | Low | `pgis hermes-config` (CLI) still prints `timeout: 30` while the REST endpoint prints `120` |
+| **R9** | Low | `serve` has no `--readonly` flag; `--token-stdin` blocks silently on a TTY; `--local` skips digest comparison |
+| **R10** | Low | The read-only test asserts the write path is blocked but never that the read paths still work — the gap that let **R1** through |
+
+---
+
+### R1 · High · `PGIS_READONLY=1` breaks the two primary read endpoints
+
+The guard was copy-pasted into three endpoints; only one of them writes.
+`pgis/server.py:362-369` and `:409-416`:
+
+```python
+@app.post("/api/query")
+async def api_query(req: QueryRequest, request: Request) -> dict[str, Any]:
+    _verify_auth(request, config)
+    if config.readonly:
+        raise HTTPException(
+            status_code=403,
+            detail="Anomaly submission is disabled because PGIS is running in read-only mode (PGIS_READONLY=1).",
+        )
+```
+
+The identical block sits in `api_context`. Reproduced at runtime:
+
+```
+PGIS_READONLY=1  POST /api/context     -> 403  {'detail': 'Anomaly submission is disabled because PGIS is running in read-only mode (PGIS_READONLY=1).'}
+PGIS_READONLY=1  POST /api/query       -> 403  {'detail': 'Anomaly submission is disabled because PGIS is running in read-only mode (PGIS_READONLY=1).'}
+```
+
+Read-only mode disables reading. What breaks when `PGIS_READONLY=1` is set:
+
+- **`POST /api/context`** — the documented "Fallback for Non-Tool-Calling Local Models", the
+  whole reason the endpoint exists.
+- **Gate 6 of `verify_hermes_mcp.sh`** — so the verifier fails, with a message about
+  anomaly submission.
+- **`pgis query`** and **`pgis.ollama_augment`**, both of which post to `/api/query`.
+- The Paper Wizard TUI and any dashboard driving `/api/query`.
+
+The error text is also wrong in all three copies (`/api/anomalies` is the only one where it
+reads correctly).
+
+`/api/query` needs no guard at all: its dispatch table covers `search_papers` …
+`get_provenance` and falls through to `build_context`, so `report_anomaly` is unreachable
+from it. `/api/context` only ever calls `build_context`.
+
+**Fix.** Delete both blocks. Keep only the `/api/anomalies` guard, which is correct:
+
+```diff
+ @app.post("/api/query")
+ async def api_query(req: QueryRequest, request: Request) -> dict[str, Any]:
+     _verify_auth(request, config)
+-    if config.readonly:
+-        raise HTTPException(
+-            status_code=403,
+-            detail="Anomaly submission is disabled because PGIS is running in read-only mode (PGIS_READONLY=1).",
+-        )
+     ip = _client_ip(request)
+```
+
+…and the same for `api_context`. Then add **R10**'s assertion so this cannot recur.
+
+---
+
+### R2 · Medium · The read-only tool filter is fail-open
+
+`pgis/mcp_server.py:578-582`:
+
+```python
+READONLY_TOOL_DEFINITIONS = [
+    d for d in TOOL_DEFINITIONS
+    if (d.get("annotations") or {}).get("readOnlyHint", True)   # ← default True
+]
+```
+
+Audited every tool definition:
+
+```
+search_papers            NO ANNOTATIONS      resolve_concept          NO ANNOTATIONS
+search_concepts          NO ANNOTATIONS      search_mechanisms        NO ANNOTATIONS
+expand_concept           NO ANNOTATIONS      find_equivalences        NO ANNOTATIONS
+find_evidence            NO ANNOTATIONS      get_mechanism            NO ANNOTATIONS
+find_connections         NO ANNOTATIONS      find_compositions        NO ANNOTATIONS
+find_counterevidence     NO ANNOTATIONS      get_provenance           NO ANNOTATIONS
+get_source_passage       NO ANNOTATIONS      report_anomaly           readOnlyHint=False
+build_context            NO ANNOTATIONS
+```
+
+**14 of 15 tools declare no annotations at all.** The filter works today purely because of
+the `default=True` fallback. Two consequences:
+
+1. **Fail-open classification.** A future write tool added without annotations is silently
+   admitted to `PGIS_READONLY=1` mode. The only backstop is the hand-written
+   `if self.readonly: raise PermissionError` in `dispatch_tool`, which exists for
+   `report_anomaly` alone. This is precisely the drift that produced the original **A4** —
+   the safety property depends on a human remembering, not on the code.
+2. **MCP clients get no hints.** `readOnlyHint` / `destructiveHint` / `idempotentHint` /
+   `openWorldHint` are how a client decides what to auto-approve. With 14 tools silent, a
+   cautious client must treat the whole read-only surface as potentially destructive — which
+   undercuts the "14 read-only tools" claim at the protocol level, where it matters most.
+
+**Fix.** Declare annotations on all 14, flip the default to fail-closed, and make the next
+omission an import error:
+
+```python
+_unannotated = [
+    d["name"] for d in TOOL_DEFINITIONS
+    if "readOnlyHint" not in (d.get("annotations") or {})
+]
+if _unannotated:
+    raise RuntimeError(f"PGIS tools missing explicit readOnlyHint: {_unannotated}")
+
+READONLY_TOOL_DEFINITIONS = [
+    d for d in TOOL_DEFINITIONS
+    if (d.get("annotations") or {}).get("readOnlyHint", False) is True
+]
+```
+
+---
+
+### R3 · Medium · Sentinel neutralization misses the structured packet mirror
+
+The text path is now thorough, but `build_context` returns **both** `context_text` and a
+structured `packet` dict, and several structured fields carry raw corpus strings while their
+rendered counterparts are neutralized. From `pgis/context_builder.py`:
+
+| Site | Rendered line | Structured item |
+| :-- | :-- | :-- |
+| `:212` `C_items` | `_n(preferred_name)`, `_c(definition)` | `"disciplines"`, `"aliases"` — **raw** |
+| `:314` `M_items` | `_n()` on the line | `"name"`, `"equations"`, `"assumptions"`, `"invariants"`, `"applicable_domains"` — **raw** |
+| `:327` `A_items` | `_n(mechanism)`, `_c(text)` | `"mechanism": mech["name"]`, `"text": a_txt` — **raw** |
+| `:335` `L_items` | `_c(limitation)` | `"limitation": l_txt` — **raw** |
+| `:391` `E_items` | `**{_n(t['name'])}**` | `"name": t["name"]` — **raw** |
+
+The primary attack (closing the boundary in `context_text`) is blocked, and the structured
+JSON has no boundary to escape — so this is Medium, not High. But it still matters:
+
+- An MCP client that renders the structured content blocks, or a model that reads the whole
+  tool result, sees un-neutralized corpus text.
+- `forged_sentinel_count` under-reports, because text reaching only the structured path is
+  never counted — weakening the detection signal the fix added.
+
+**Fix.** Neutralize the tree once at the end, making the per-field `_n()` calls
+defense-in-depth rather than the sole control:
+
+```python
+def _neutralize_tree(obj: Any, counter: list[int]) -> Any:
+    if isinstance(obj, str):
+        return neutralize_sentinels(obj, counter)
+    if isinstance(obj, list):
+        return [_neutralize_tree(x, counter) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _neutralize_tree(v, counter) for k, v in obj.items()}
+    return obj
+
+packet = _neutralize_tree(packet, forged_counter)   # before the return
+```
+
+Worth also routing a non-zero `forged_sentinel_count` into `telemetry` (or the anomaly queue
+as a `provenance_mismatch` lead) — a forged sentinel is a high-signal indicator that
+currently only lands in the log.
+
+---
+
+### R4 · Medium · The installed systemd unit is stale — PGIS will not survive the next reboot
+
+The repo's `configs/pgis.service` is correct. The copy actually running on this host is not:
+
+```
+$ ls -l ~/.config/systemd/user/pgis.service
+-rw-r--r-- 1 jeb jeb 941 Dec  6 15:29        # pre-remediation
+$ grep -c EnvironmentFile ~/.config/systemd/user/pgis.service
+0
+$ diff ~/.config/systemd/user/pgis.service configs/pgis.service
+DIFFERS (installed is stale)
+```
+
+The live process is systemd-managed and does have the password:
+
+```
+$ tr '\0' '\n' < /proc/40778/environ | grep -E '^(INVOCATION_ID|NEO4J_PASSWORD)='
+INVOCATION_ID=<set>
+NEO4J_PASSWORD=<set>
+```
+
+But `NEO4J_PASSWORD` appears in no unit file, no `pgis.service.d/` drop-in, and no
+`~/.config/environment.d/` — so it reached the process through the systemd **user manager's
+transient environment** (`systemctl --user set-environment` / `import-environment`), which
+is reset on reboot.
+
+The **G3** fix is correct and deliberately fails closed. Combined with a stale unit that has
+no `EnvironmentFile=`, that turns the next reboot into an outage: `python -m pgis serve`
+will exit with *"NEO4J_PASSWORD is required"*, `Restart=on-failure` will retry, and
+`StartLimitBurst` will give up permanently. `~/.config/paper_processor/pgis.env` already
+exists at 0600 — nothing reads it yet.
+
+**Fix** (one command, worth doing before the next reboot):
+
+```bash
+cp configs/pgis.service ~/.config/systemd/user/pgis.service
+systemctl --user daemon-reload
+systemctl --user restart pgis.service
+systemctl --user show pgis.service -p EnvironmentFiles   # expect the pgis.env path
+curl -fsS http://127.0.0.1:8787/health
+```
+
+More generally: a fail-closed config change needs a deployment step, and this repo has no
+mechanism that notices when an installed unit has drifted from `configs/`. A
+`make check-deployed-units` target that diffs `configs/*.service` against
+`~/.config/systemd/user/` — or a `verify_hermes_mcp.sh` gate on the server host — would
+convert a silent reboot-time outage into a visible warning.
+
+---
+
+### R5 · Medium · The new security tests cannot collect in CI
+
+`tests/test_pgis_security_hardening.py:17` imports at module level:
+
+```python
+from pgis.server import create_app     # → fastapi, uvicorn, pydantic, anyio
+```
+
+The file *does* guard the HTTP test with `pytest.importorskip("fastapi")` (line 114), but a
+module-level import runs first, so the guard never executes. The CI pytest job installs:
+
+```yaml
+- run: pip install pytest pymupdf requests Pillow
+```
+
+No `fastapi`, `uvicorn`, `httpx`, `pydantic`, `anyio`, or `neo4j` — and `requirements.txt`
+lists only `pymupdf`, `requests`, `neo4j`, `pytest`, `Pillow`. So collection of the whole
+file fails with `ModuleNotFoundError`, taking down **all five tests** — including the G1
+sentinel-forgery tests, G7 token permissions, and G8 anomaly atomicity, none of which need
+HTTP at all. The tests that lock in the most important fix in the remediation are exactly
+the ones that will not run.
+
+The repo already has the right pattern at `tests/test_consolidation_upgrade.py:1374-1375`
+(function-local import after the skip guard).
+
+**Fix.** Both halves:
+
+```python
+# tests/test_pgis_security_hardening.py — drop the module-level import, and inside the HTTP test:
+def test_g2_g5_g6_and_readonly_http_endpoints(tmp_path: Path):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+    from pgis.server import create_app
+```
+
+```yaml
+# .github/workflows/lint.yml — so the HTTP test actually runs rather than silently skipping
+- run: pip install pytest pymupdf requests Pillow fastapi httpx uvicorn pydantic anyio neo4j
+```
+
+Also add `fastapi`, `uvicorn`, `pydantic`, `anyio`, and `httpx` to `requirements.txt` — PGIS
+imports all of them at runtime and none are declared.
+
+---
+
+### R6 · Low · http/https incoherence across the package
+
+| Surface | Scheme |
+| :-- | :-- |
+| README (4 URL examples, including Option C step 1) | `https://` only — zero `http://` |
+| `config/hermes_mcp_papergraph.yaml:22` | `https://worlock.local:8787/mcp` |
+| `install_hermes_client.sh:41`, `verify_hermes_mcp.sh:172` defaults | `http://worlock.local:8787` |
+| `configs/pgis.env.example:10-11` `PGIS_SSL_*` | **commented out** |
+| Live server | HTTP |
+
+So the sample config the README tells you to merge does not work against the package's own
+default deployment, and Option C step 1 —
+`curl --connect-timeout 5 -fsS https://worlock.local:8787/health` — fails on a default
+install. The direction is right; the package just hasn't picked one story.
+
+**Fix.** Either make TLS the documented default (uncomment `PGIS_SSL_*`, add a
+cert-generation step with `mkcert` or an openssl one-liner, and note `--ca-cert` on the
+clients), or present `http://` as the default throughout with an explicit
+"Hardening: enable TLS" subsection. Whichever you choose, the script defaults, the sample
+YAML, and the README must agree.
+
+---
+
+### R7 · Low · `worlock.local` resolution is unverified from LAN clients
+
+Replacing the hardcoded DHCP address was the right call, but the new default needs a
+resolution check. On the server host:
+
+```
+$ getent hosts worlock.local
+fe80::e52e:16cd:1a13:f54e worlock.local
+fe80::7bbc:4b49:24dc:7ad2 worlock.local
+$ curl -w '%{remote_ip}' http://worlock.local:8787/health   →  127.0.0.1
+```
+
+Two IPv6 **link-local** addresses and loopback — never `192.168.1.85`. Link-local addresses
+need a scope ID (`fe80::…%enp9s0`) to be usable, and `nsswitch.conf` here uses
+`mdns4_minimal` (IPv4-only mDNS). I could not test from `smduck` — it was unreachable during
+this review (`No route to host`) — so whether a LAN client resolves this to a usable IPv4
+address is **unverified**. An IP default at least worked until the lease moved; a hostname
+that resolves to an unusable address never works, and the failure presents as the timeout
+README §9 attributes to a firewall.
+
+**Fix.** Verify from the client, which is the only host that matters:
+
+```bash
+ssh smduck 'getent hosts worlock.local; curl -fsS --connect-timeout 6 -w " -> %{remote_ip}\n" http://worlock.local:8787/health'
+```
+
+If it does not return `192.168.1.85`, pick a deterministic default instead: a DHCP
+reservation plus the IP, or an `/etc/hosts` entry on each client. Either way, have the
+installer preflight print the resolved address — `[ok] worlock.local -> 192.168.1.85` — so a
+resolution problem is diagnosable at step 0 rather than at a timeout.
+
+---
+
+### R8 · Low · `pgis hermes-config` still emits the old timeout
+
+**H3** was fixed in `/api/hermes-config` (`pgis/server.py:546`, now `timeout: 120`) and in
+the sample YAML, but the CLI path was missed — `pgis/__main__.py:124` still prints
+`timeout: 30`. Two code paths now hand out contradictory client config.
+
+**Fix.** Have the CLI render the snippet from the same source as the REST endpoint rather
+than duplicating the literal, or at minimum update line 124.
+
+---
+
+### R9 · Low · Three small rough edges in the new flags
+
+1. **No `--readonly` flag on `serve`.** `PGIS_READONLY` is env-only while every other knob
+   (`--host`, `--port`, `--token`, `--ssl-certfile`, …) has a flag. Add it for consistency
+   and so the mode is discoverable from `--help`.
+2. **`--token-stdin` blocks silently on a TTY.** `install_hermes_client.sh:223` is
+   `IFS= read -r PGIS_TOKEN || true`; forget the pipe and it hangs with no prompt. Guard with
+   `[[ -t 0 ]]` → print `Paste token: ` or error out.
+3. **`--local` skips the digest comparison** (`update_skill.sh:175`, gated on
+   `USE_LOCAL -eq 0`). Defensible for repo-local content, but it means `--local` from a dirty
+   working tree installs an unpinned policy file silently. A non-fatal
+   `WARN: local SKILL.md differs from pinned digest` would close the loop.
+
+Also minor: `install_hermes_client.sh:231` evaluates `(( 8#${TF_MODE} & 8#077 ))`, which is a
+bash syntax error if `stat` returned empty.
+
+---
+
+### R10 · Low · The read-only test only checks the half that works
+
+`tests/test_pgis_security_hardening.py:192-215` asserts, under `readonly=True`, that
+`tool_count == 14`, that `report_anomaly` is absent from the manifest, and that
+`POST /api/anomalies` returns 403. It never asserts that the **read** endpoints still
+function — which is why **R1** shipped green.
+
+**Fix.** Two lines:
+
+```python
+assert ro_client.post("/api/context", headers=hdrs, json={"question": "test"}).status_code != 403
+assert ro_client.post("/api/query",   headers=hdrs, json={"query": "test"}).status_code != 403
+```
+
+A read-only mode's contract is *both* halves: writes blocked, reads unaffected. Only the
+first half is tested.
+
+---
+
+## 6.3 Round 2 Action Plan
+
+### Before the next reboot
+
+1. **R4** `cp configs/pgis.service ~/.config/systemd/user/` + `daemon-reload` + `restart`, then confirm `EnvironmentFiles` is set and `/health` answers.
+
+### Then
+
+2. **R1** Delete the read-only guards from `/api/query` and `/api/context`; fix the error text on `/api/anomalies`.
+3. **R10** Add the two read-path assertions so **R1** cannot recur.
+4. **R5** Move the `pgis.server` import into the guarded test; add the missing deps to CI and `requirements.txt`.
+5. **R2** Annotate all 14 tools; flip the filter to fail-closed; add the import-time assertion.
+6. **R3** Neutralize the structured `packet` tree; route `forged_sentinel_count` into telemetry.
+
+### Polish
+
+7. **R6** Pick one scheme story and align README, sample YAML, and script defaults.
+8. **R7** Verify `worlock.local` from `smduck`; print the resolved address in preflight.
+9. **R8 / R9** CLI timeout, `--readonly` flag, TTY guard on `--token-stdin`, `--local` digest warning, `TF_MODE` quoting.
+
+---
+
+## 6.4 Assessment
+
+Twenty-two of twenty-two Phase 1–3 items were addressed, several beyond what was
+recommended — `PGIS_READONLY=1`, `PGIS_CONTROL_TOKEN`, `sync_pin.py` + `make check-pin`,
+the hardened system unit, the PGIS stub, and two new test suites with CI wiring. The
+comment-preserving YAML splice and the nonce-based sentinel boundary are both done properly
+rather than minimally, and the regression tests target the specific failure modes from
+round 1 (`PYTHONOPTIMIZE`, comment survival, byte-identical idempotent re-run, duplicate
+token lines, redaction) rather than just happy paths. The live verifier run is 6/6 PASS with
+the client upgraded to v0.3.2 and all 15 tools discovered.
+
+The round-2 findings cluster in one recognizable place: **the new read-only mode**. R1, R2,
+and R10 are all the same mistake — a feature added quickly, guarded by hand rather than by
+construction, and tested only on the path the author was thinking about. R4 and R5 share a
+different theme: **a correct code change whose deployment and verification did not follow**
+(fail-closed config with a stale unit; new tests that cannot run where they are supposed to
+run). Both themes are worth more than the individual bugs: the first argues for
+fail-closed defaults with import-time enforcement, the second for treating "is it deployed?"
+and "does it actually run in CI?" as part of the change rather than after it.
+
+None of the round-2 findings reopens a round-1 security hole.

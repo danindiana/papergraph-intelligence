@@ -178,6 +178,8 @@ elif [[ "${USE_LOCAL}" -eq 0 && "${ALLOW_UNVERIFIED}" != "1" ]]; then
   exit 1
 elif [[ "${USE_LOCAL}" -eq 0 ]]; then
   echo "WARN: installing unverified remote SKILL.md (${REF}) because ALLOW_UNVERIFIED=1" >&2
+elif [[ "${GOT_SHA256}" != "${DEFAULT_SHA256}" ]]; then
+  echo "WARN: local SKILL.md digest (${GOT_SHA256}) differs from pinned digest (${DEFAULT_SHA256}); run 'make -C hermes-MCP pin' if intentional." >&2
 fi
 
 if [[ "${DRY_RUN}" -eq 1 ]]; then

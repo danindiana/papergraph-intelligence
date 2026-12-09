@@ -12,7 +12,7 @@
 #
 # Usage:
 #   ./hermes-MCP/scripts/verify_hermes_mcp.sh
-#   ./hermes-MCP/scripts/verify_hermes_mcp.sh --url https://worlock.local:8787
+#   ./hermes-MCP/scripts/verify_hermes_mcp.sh --url http://worlock.local:8787
 #   ./hermes-MCP/scripts/verify_hermes_mcp.sh --save-packet /tmp/pgis_packet.json
 #   ./hermes-MCP/scripts/verify_hermes_mcp.sh --json
 #

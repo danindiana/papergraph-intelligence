@@ -9,9 +9,9 @@
 #   ${PGIS_API_TOKEN} at runtime.
 #
 # Transport & addressing:
-#   Use a stable hostname (mDNS/DHCP reservation or /etc/hosts, e.g. worlock.local)
-#   rather than a drifting DHCP IP, and prefer https:// with LAN TLS so Bearer tokens
-#   never traverse the L2 segment in cleartext.
+#   Use a stable hostname (DHCP reservation + /etc/hosts or verified IPv4 mDNS, e.g.
+#   worlock.local) rather than a drifting DHCP IP. Default install serves plain HTTP on
+#   a trusted wired LAN; switch to https:// after configuring PGIS_SSL_* (see README §9).
 #
 # Timeout sizing:
 #   120s accommodates deep-survey build_context calls (token_budget: 16384), which
@@ -19,7 +19,7 @@
 
 mcp_servers:
   papergraph:
-    url: https://worlock.local:8787/mcp
+    url: http://worlock.local:8787/mcp
     headers:
       Authorization: "Bearer ${PGIS_API_TOKEN}"
     connect_timeout: 15

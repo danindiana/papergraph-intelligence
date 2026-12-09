@@ -8,7 +8,7 @@
 #   .venv/bin/python -m pgis token --show
 #   # or pipe directly to the installer without exposing the token on argv:
 #   # ssh pgis-host 'cat ~/.config/paper_processor/pgis.token' \
-#   #   | ./hermes-MCP/scripts/install_hermes_client.sh --url https://worlock.local:8787 --token-stdin
+#   #   | ./hermes-MCP/scripts/install_hermes_client.sh --url http://worlock.local:8787 --token-stdin
 #
 # Strip any angle brackets (< >), quotes, or trailing CR/LF whitespace.
 # Generated tokens begin with `pgis_`; custom high-entropy tokens (>= 24 chars) are also supported.

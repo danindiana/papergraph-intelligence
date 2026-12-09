@@ -28,6 +28,29 @@ MIN_RECOMMENDED_TOKEN_LEN = 24
 SUPPORTED_TOKEN_BUDGETS = (512, 1024, 2048, 4096, 8192, 16384)
 
 
+DEFAULT_HERMES_CONNECT_TIMEOUT = 15
+DEFAULT_HERMES_TIMEOUT = 120
+
+
+def render_hermes_config_yaml(
+    mcp_url: str,
+    *,
+    connect_timeout: int = DEFAULT_HERMES_CONNECT_TIMEOUT,
+    timeout: int = DEFAULT_HERMES_TIMEOUT,
+) -> str:
+    """Single source of truth for the Hermes ~/.hermes/config.yaml papergraph snippet."""
+    return (
+        "mcp_servers:\n"
+        "  papergraph:\n"
+        f"    url: {mcp_url}\n"
+        "    headers:\n"
+        '      Authorization: "Bearer ${PGIS_API_TOKEN}"\n'
+        f"    connect_timeout: {connect_timeout}\n"
+        f"    timeout: {timeout}\n"
+        "    enabled: true\n"
+    )
+
+
 def detect_lan_ip() -> str:
     """Return the primary non-loopback LAN IPv4 address if available."""
     try:

@@ -32,7 +32,7 @@ digraph hermes_mcp_lan_topology {
     label="HERMES LAN CLIENT HOST (e.g. smduck.local)"; fontcolor="#FF00FF"; color="#FF00FF"; style=bold;
 
     envfile [label="~/.hermes/.env (mode 0600)\nPGIS_API_TOKEN=pgis_...\n(Secrets isolated; --token-stdin)" color="#FFFF00" fontcolor="#FFFF00" shape=note];
-    cfgfile [label="~/.hermes/config.yaml\nmcp_servers.papergraph:\n  url: https://worlock.local:8787/mcp\n  Authorization: Bearer ${PGIS_API_TOKEN}\n  timeout: 120" color="#7FFF00" fontcolor="#7FFF00" shape=note];
+    cfgfile [label="~/.hermes/config.yaml\nmcp_servers.papergraph:\n  url: http(s)://worlock.local:8787/mcp\n  Authorization: Bearer ${PGIS_API_TOKEN}\n  timeout: 120" color="#7FFF00" fontcolor="#7FFF00" shape=note];
     skill   [label="~/.hermes/skills/research/\npapergraph-research/SKILL.md\nSHA-256 verified v0.3.2 @ 0643b2d\n(Epistemic Policy Π + 6-Pt Audit V)" color="#00FFFF" fontcolor="#00FFFF" shape=note];
     hermes  [label="Hermes Agent Runtime\n• Discovers 15 MCP tools (manifest check)\n• Injects verified SKILL.md policy\n• Bounded 1–3 retrieval rounds" color="#FF00FF" fontcolor="#FF00FF" shape=component penwidth=2.5];
     llm     [label="Local Ollama Backend\nQwen3:4B / Nanbeige / etc.\n(Frozen Weights M_θ)" color="#CC66FF" fontcolor="#CC66FF" shape=box];

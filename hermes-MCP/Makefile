@@ -4,7 +4,7 @@ DOT_FILES := $(wildcard diagrams/*.dot)
 SVG_FILES := $(DOT_FILES:.dot=.svg)
 PNG_FILES := $(DOT_FILES:.dot=.png)
 
-.PHONY: pin check-pin diagrams lint test all
+.PHONY: pin check-pin check-deployed-units diagrams lint test all
 
 ## Synchronize SKILL.md version, line count, and SHA-256 across scripts and README
 pin:
@@ -13,6 +13,27 @@ pin:
 ## Verify scripts and README match skills/papergraph-research/SKILL.md
 check-pin:
 	$(PYTHON) scripts/sync_pin.py --check
+
+## Verify any deployed systemd unit on this host matches configs/ (R4)
+check-deployed-units:
+	@drift=0; \
+	if [ -f /etc/systemd/system/pgis.service ]; then \
+	  if ! diff -u ../configs/pgis-system.service /etc/systemd/system/pgis.service; then \
+	    echo "DRIFT: /etc/systemd/system/pgis.service differs from configs/pgis-system.service" >&2; \
+	    drift=1; \
+	  else \
+	    echo "[ok] /etc/systemd/system/pgis.service matches configs/pgis-system.service"; \
+	  fi; \
+	fi; \
+	if [ -f "$$HOME/.config/systemd/user/pgis.service" ]; then \
+	  if ! diff -u ../configs/pgis.service "$$HOME/.config/systemd/user/pgis.service"; then \
+	    echo "DRIFT: $$HOME/.config/systemd/user/pgis.service differs from configs/pgis.service" >&2; \
+	    drift=1; \
+	  else \
+	    echo "[ok] $$HOME/.config/systemd/user/pgis.service matches configs/pgis.service"; \
+	  fi; \
+	fi; \
+	exit $$drift
 
 ## Regenerate SVG and PNG diagrams from Graphviz DOT sources
 diagrams: $(SVG_FILES) $(PNG_FILES)

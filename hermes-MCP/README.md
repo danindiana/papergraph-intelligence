@@ -251,17 +251,18 @@ Pipe the token over stdin (`--token-stdin`, keeping the secret out of `/proc/<pi
 ```bash
 ssh pgis-host 'cat ~/.config/paper_processor/pgis.token' \
   | ./hermes-MCP/scripts/install_hermes_client.sh \
-      --url https://worlock.local:8787 \
-      --token-stdin \
-      --cacert ~/.config/paper_processor/certs/pgis-ca.crt
+      --url http://worlock.local:8787 \
+      --token-stdin
 ```
+
+*(If you enabled LAN TLS per §9, pass `--url https://worlock.local:8787 --cacert ~/.config/paper_processor/certs/pgis-ca.crt`. Verify client-side IPv4 resolution with `getent ahostsv4 worlock.local` — or pass your DHCP-reserved IP / `/etc/hosts` name; Step 0 prints the resolved address automatically.)*
 
 Preview planned changes without writing anything using `--dry-run`:
 
 ```bash
 ssh pgis-host 'cat ~/.config/paper_processor/pgis.token' \
   | ./hermes-MCP/scripts/install_hermes_client.sh \
-      --url https://worlock.local:8787 \
+      --url http://worlock.local:8787 \
       --token-stdin --dry-run
 ```
 
@@ -307,9 +308,9 @@ Pinned `SKILL.md` metadata (kept mechanically synchronized via `make -C hermes-M
 
 ### Option C — Manual 5-Step Setup
 
-1. **Verify LAN/TLS connectivity first** (minimal unauthenticated liveness probe):
+1. **Verify LAN connectivity first** (minimal unauthenticated liveness probe; use `https://` if TLS is enabled per §9):
    ```bash
-   curl --connect-timeout 5 -fsS https://worlock.local:8787/health
+   curl --connect-timeout 5 -fsS http://worlock.local:8787/health
    # Expected: {"status":"ok","service":"pgis"}
    ```
 2. **Store `PGIS_API_TOKEN` in `~/.hermes/.env` with mode `0600`** (never hardcode it in `config.yaml`; keep exactly one `PGIS_API_TOKEN=` line):
@@ -325,7 +326,7 @@ Pinned `SKILL.md` metadata (kept mechanically synchronized via `make -C hermes-M
    ```yaml
    mcp_servers:
      papergraph:
-       url: https://worlock.local:8787/mcp
+       url: http://worlock.local:8787/mcp
        headers:
          Authorization: "Bearer ${PGIS_API_TOKEN}"
        connect_timeout: 15
@@ -428,7 +429,7 @@ To test $S(\mathcal{S}_{\mathrm{revised}}) > S(\mathcal{S}_{\mathrm{original}})$
   Pass `--cacert <ca-cert.pem>` (or set `PGIS_CA_CERT`) to `install_hermes_client.sh` and `verify_hermes_mcp.sh` on LAN clients.
 - **What a leaked Bearer token grants:**
   1. Read access to the entire indexed corpus (full graph, summaries, verbatim PDF/OCR passages).
-  2. Append access to the quarantined `anomaly_reports` table via `report_anomaly` / `POST /api/anomalies` (bounded by content-fingerprint dedup and 60 reports/hour per IP; never mutates canonical scientific entities). Set `PGIS_READONLY=1` in `pgis.env` to remove even this write path.
+  2. Append access to the quarantined `anomaly_reports` table via `report_anomaly` / `POST /api/anomalies` (bounded by content-fingerprint dedup and 60 reports/hour per IP; never mutates canonical scientific entities). Set `PGIS_READONLY=1` in `pgis.env` (or pass `python -m pgis serve --readonly`) to remove even this write path while keeping all 14 read tools and `/api/context`/`/api/query` active.
 - **Reverse-proxy & control-plane rule:** **Never** front PGIS with a reverse proxy (nginx / `cloudflared`) while `PGIS_ALLOW_UNAUTH_LOCALHOST=1`. PGIS defends itself in code by refusing localhost auth bypass whenever proxy headers (`X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `X-Forwarded-Host`, `CF-Connecting-IP`) are present, and `POST /api/consolidation/control` strictly requires direct non-proxied localhost **plus** token auth (optionally separated via `PGIS_CONTROL_TOKEN`).
 - **Neo4j credentials:** `PGISConfig.from_env()` fails closed if `NEO4J_PASSWORD` is unset. Rotate Neo4j off legacy default credentials and store the rotated password in `~/.config/paper_processor/pgis.env` (`0600`).
 

@@ -573,17 +573,29 @@ def _compute_tool_manifest_version(defs: list[dict[str, Any]]) -> str:
     return f"pgis-tools-{__version__}-{digest}"
 
 
+_unannotated_tools = [
+    d["name"]
+    for d in TOOL_DEFINITIONS
+    if "readOnlyHint" not in (d.get("annotations") or {})
+]
+if _unannotated_tools:
+    raise RuntimeError(
+        f"PGIS tools missing explicit readOnlyHint annotation: {_unannotated_tools}"
+    )
+
 TOOL_MANIFEST_VERSION = _compute_tool_manifest_version(TOOL_DEFINITIONS)
 ALL_TOOL_NAMES = [d["name"] for d in TOOL_DEFINITIONS]
+# Fail-closed classification: only tools explicitly declaring readOnlyHint=True are admitted.
 READONLY_TOOL_DEFINITIONS = [
     d
     for d in TOOL_DEFINITIONS
-    if (d.get("annotations") or {}).get("readOnlyHint", True)
+    if (d.get("annotations") or {}).get("readOnlyHint", False) is True
 ]
 READONLY_TOOL_MANIFEST_VERSION = _compute_tool_manifest_version(
     READONLY_TOOL_DEFINITIONS
 )
 READONLY_TOOL_NAMES = [d["name"] for d in READONLY_TOOL_DEFINITIONS]
+READONLY_TOOL_NAME_SET = frozenset(READONLY_TOOL_NAMES)
 
 
 def get_version_manifest(*, readonly: bool = False) -> dict[str, Any]:
@@ -660,6 +672,14 @@ class MCPHandler:
         cache_hit = False
         res: dict[str, Any] | None = None
         try:
+            if (
+                self.readonly
+                and tool_name in ALL_TOOL_NAMES
+                and tool_name not in READONLY_TOOL_NAME_SET
+            ):
+                raise PermissionError(
+                    f"Tool '{tool_name}' is disabled because PGIS is running in read-only mode (PGIS_READONLY=1)."
+                )
             if tool_name == "search_papers":
                 res, cache_hit = self.retrieval.search_papers(
                     query=str(args["query"]),
@@ -793,6 +813,14 @@ class MCPHandler:
                 raise KeyError(f"Unknown tool: {tool_name}")
 
             if isinstance(res, dict):
+                forged_n = int(res.get("forged_sentinel_count") or 0)
+                if forged_n > 0:
+                    self.telemetry.record_forged_sentinels(
+                        forged_n,
+                        tool=tool_name,
+                        query_preview=query_preview,
+                        client_ip=client_ip,
+                    )
                 res = dict(res)
                 res.setdefault(
                     "service_versions",

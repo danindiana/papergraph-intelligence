@@ -14,7 +14,7 @@
 #
 # Usage (recommended — keeps token out of /proc and shell history):
 #   ssh pgis-host 'cat ~/.config/paper_processor/pgis.token' \
-#     | ./hermes-MCP/scripts/install_hermes_client.sh --url https://worlock.local:8787 --token-stdin
+#     | ./hermes-MCP/scripts/install_hermes_client.sh --url http://worlock.local:8787 --token-stdin
 #
 # Options:
 #   --url URL          Base PGIS URL without /mcp (env: PGIS_URL; default: http://worlock.local:8787)
@@ -209,26 +209,63 @@ PY
   echo "[ok] Existing ${CONFIG_FILE} parsed cleanly"
 fi
 
+# Resolve target host early so DNS/mDNS/IPv6-link-local issues are visible at Step 0 (R7)
+PGIS_TARGET_URL="${PGIS_BASE_URL}" python3 - <<'PY'
+import os
+import socket
+from urllib.parse import urlparse
+
+parsed = urlparse(os.environ["PGIS_TARGET_URL"])
+host = parsed.hostname or ""
+port = parsed.port or (443 if parsed.scheme == "https" else 80)
+if not host:
+    raise SystemExit(f"ERROR: invalid --url {os.environ['PGIS_TARGET_URL']!r} (no host)")
+try:
+    infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+except OSError as exc:
+    raise SystemExit(
+        f"ERROR: cannot resolve host {host!r}: {exc}. "
+        "Use a resolvable hostname, /etc/hosts entry, or DHCP-reserved IP."
+    )
+addrs = []
+for fam, _t, _p, _c, sa in infos:
+    ip = sa[0]
+    if ip not in addrs:
+        addrs.append(ip)
+print(f"[ok] resolved {host} -> {', '.join(addrs)}")
+if all(a.startswith("fe80:") for a in addrs):
+    print(
+        f"WARN: {host} resolved only to IPv6 link-local addresses ({', '.join(addrs)}); "
+        "verify IPv4 resolution (e.g. DHCP reservation or /etc/hosts) if connectivity fails."
+    )
+PY
+
 # Warn on plaintext HTTP to non-localhost targets (C1)
 if [[ "${PGIS_BASE_URL}" == http://* ]] && [[ ! "${PGIS_BASE_URL}" =~ ^http://(127\.0\.0\.1|localhost|\[::1\])(:|/|$) ]]; then
   echo "WARN: ${PGIS_BASE_URL} uses plaintext HTTP — Bearer tokens are exposed to LAN observers. Prefer https:// with TLS." >&2
 fi
 
-# Acquire token safely (C2)
+# Acquire token safely (C2, R9)
 TOKEN_SUPPLIED=0
 if [[ "${TOKEN_FROM_ARGV}" -eq 1 ]]; then
   echo "WARN: --token exposes the secret via /proc and shell history; prefer --token-stdin or --token-file." >&2
   TOKEN_SUPPLIED=1
 elif [[ "${TOKEN_FROM_STDIN}" -eq 1 ]]; then
-  IFS= read -r PGIS_TOKEN || true
+  if [[ -t 0 ]]; then
+    printf 'Paste PGIS Bearer token then press Enter (input hidden): ' >&2
+    IFS= read -rs PGIS_TOKEN || true
+    printf '\n' >&2
+  else
+    IFS= read -r PGIS_TOKEN || true
+  fi
   TOKEN_SUPPLIED=1
 elif [[ -n "${TOKEN_FILE}" ]]; then
   if [[ ! -f "${TOKEN_FILE}" ]]; then
     echo "ERROR: --token-file not found: ${TOKEN_FILE}" >&2
     exit 2
   fi
-  TF_MODE="$(stat -c '%a' "${TOKEN_FILE}" 2>/dev/null || stat -f '%Lp' "${TOKEN_FILE}")"
-  if (( 8#${TF_MODE} & 8#077 )); then
+  TF_MODE="$(stat -c '%a' "${TOKEN_FILE}" 2>/dev/null || stat -f '%Lp' "${TOKEN_FILE}" 2>/dev/null || true)"
+  if [[ -n "${TF_MODE}" ]] && (( 8#${TF_MODE} & 8#077 )); then
     echo "WARN: ${TOKEN_FILE} has permissive mode ${TF_MODE}; recommend chmod 600." >&2
   fi
   PGIS_TOKEN="$(head -n 1 "${TOKEN_FILE}")"

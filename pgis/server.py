@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from pgis import __version__
-from pgis.config import PGISConfig
+from pgis.config import PGISConfig, render_hermes_config_yaml
 from pgis.mcp_server import (
     MCPHandler,
     get_version_manifest,
@@ -362,11 +362,6 @@ def create_app(config: PGISConfig) -> FastAPI:
     @app.post("/api/query")
     async def api_query(req: QueryRequest, request: Request) -> dict[str, Any]:
         _verify_auth(request, config)
-        if config.readonly:
-            raise HTTPException(
-                status_code=403,
-                detail="Anomaly submission is disabled because PGIS is running in read-only mode (PGIS_READONLY=1).",
-            )
         ip = _client_ip(request)
         tool = req.tool
         if tool == "search_papers":
@@ -409,11 +404,6 @@ def create_app(config: PGISConfig) -> FastAPI:
     async def api_context(req: ContextRequest, request: Request) -> dict[str, Any]:
         """Retrieval-first context injection endpoint for non-tool-calling local LLMs."""
         _verify_auth(request, config)
-        if config.readonly:
-            raise HTTPException(
-                status_code=403,
-                detail="Anomaly submission is disabled because PGIS is running in read-only mode (PGIS_READONLY=1).",
-            )
         ip = _client_ip(request)
         args = {
             "question": req.question,
@@ -536,15 +526,7 @@ def create_app(config: PGISConfig) -> FastAPI:
             "hermes_cli_command": (
                 f"hermes mcp add papergraph --url {lan_mcp} --auth header"
             ),
-            "config_yaml_snippet": (
-                "mcp_servers:\n"
-                "  papergraph:\n"
-                f"    url: {lan_mcp}\n"
-                "    headers:\n"
-                '      Authorization: "Bearer ${PGIS_API_TOKEN}"\n'
-                "    connect_timeout: 15\n"
-                "    timeout: 120\n"
-            ),
+            "config_yaml_snippet": render_hermes_config_yaml(lan_mcp),
         }
 
     return app
