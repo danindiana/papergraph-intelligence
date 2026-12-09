@@ -94,6 +94,7 @@ def main() -> int:
     cfg = PGISConfig.from_env(
         port=getattr(args, "port", None),
         token=getattr(args, "token", None),
+        require_neo4j_password=False,
     )
     base_url = (getattr(args, "url", None) or cfg.endpoint_urls()["local_base"]).rstrip(
         "/"

@@ -47,3 +47,15 @@ jobs:
         with:
           workspaces: wizard
       - run: cargo clippy --manifest-path wizard/Cargo.toml -- -D warnings
+
+  hermes-mcp-checks:
+    name: Hermes-MCP (shellcheck, pin-sync, diagrams, script tests)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: sudo apt-get update && sudo apt-get install -y shellcheck graphviz
+      - run: pip install PyYAML
+      - run: make -C hermes-MCP lint test

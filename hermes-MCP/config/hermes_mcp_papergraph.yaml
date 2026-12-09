@@ -1,20 +1,27 @@
 # PaperGraph Intelligence Service (PGIS) — Hermes Agent MCP Server Block
 #
-# Merge this block into ~/.hermes/config.yaml (preserving all existing settings
-# and any other entries under mcp_servers).
+# Merge this block into ~/.hermes/config.yaml (preserving all existing settings,
+# comments, and any other entries under mcp_servers).
 #
 # Secret hygiene:
 #   Do NOT hardcode your Bearer token in ~/.hermes/config.yaml.
 #   Store PGIS_API_TOKEN in ~/.hermes/.env (chmod 600); Hermes substitutes
 #   ${PGIS_API_TOKEN} at runtime.
 #
-# Replace 192.168.1.85 with the LAN IP (or hostname) of your PGIS server host.
+# Transport & addressing:
+#   Use a stable hostname (mDNS/DHCP reservation or /etc/hosts, e.g. worlock.local)
+#   rather than a drifting DHCP IP, and prefer https:// with LAN TLS so Bearer tokens
+#   never traverse the L2 segment in cleartext.
+#
+# Timeout sizing:
+#   120s accommodates deep-survey build_context calls (token_budget: 16384), which
+#   fan out across concepts, mechanisms, theorems, relationships, and provenance.
 
 mcp_servers:
   papergraph:
-    url: http://192.168.1.85:8787/mcp
+    url: https://worlock.local:8787/mcp
     headers:
       Authorization: "Bearer ${PGIS_API_TOKEN}"
     connect_timeout: 15
-    timeout: 30
+    timeout: 120
     enabled: true

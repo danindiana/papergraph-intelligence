@@ -1,31 +1,31 @@
 digraph hermes_client_setup_and_verification {
   graph [bgcolor="black" rankdir=TB fontname="Courier New"
-         label="Hermes LAN Client Provisioning, Verification & Controlled Experiment Workflow"
+         label="Hermes LAN Client Provisioning, Verification & Controlled Experiment Workflow (v0.3.2)"
          labelloc=t fontcolor="#00FF41" fontsize=16 pad=0.5 nodesep=0.45 ranksep=0.55];
   node  [style=filled fillcolor="#0a0a0a" fontname="Courier New"
          fontsize=10.5 penwidth=2.0];
   edge  [fontname="Courier New" fontsize=9.5 penwidth=2.0];
 
-  s1 [label="Step 1 · LAN Health Gate\ncurl -fsS http://<PGIS_HOST>:8787/health" color="#00FFFF" fontcolor="#00FFFF" shape=diamond];
-  err1 [label="STOP · Report Firewall/Network Error\n(e.g. ufw allow from 192.168.1.0/24\n to any port 8787 proto tcp)" color="#FF4444" fontcolor="#FF4444" shape=box style="filled,dashed"];
+  s0 [label="Step 0 · Preflight (Read-Only, Zero Disk Mutation)\nVerify curl/python3/PyYAML, sibling scripts, existing YAML syntax,\n/health reachability & live /api/capabilities token auth" color="#00FFFF" fontcolor="#00FFFF" shape=diamond];
+  err1 [label="STOP · Abort Cleanly Before Writing\n(Firewall allow LAN + deny wgpia0, fix YAML,\n or check token against pgis.token)" color="#FF4444" fontcolor="#FF4444" shape=box style="filled,dashed"];
 
-  s2 [label="Step 2 · Secret Isolation (0600)\nWrite PGIS_API_TOKEN=pgis_... to ~/.hermes/.env\n(strip < > brackets; preserve all existing lines)" color="#FFFF00" fontcolor="#FFFF00" shape=box];
+  s2 [label="Step 2 · Secret Isolation (0600, Atomic mkstemp)\nRead token via --token-stdin / --token-file (never argv)\nNormalize CR/LF/<>/quotes -> write unique PGIS_API_TOKEN to ~/.hermes/.env" color="#FFFF00" fontcolor="#FFFF00" shape=box];
 
-  s3 [label="Step 3 · MCP Server Config\nMerge mcp_servers.papergraph into ~/.hermes/config.yaml\nAuthorization: Bearer ${PGIS_API_TOKEN}\n(validate YAML; zero hardcoded secrets)" color="#7FFF00" fontcolor="#7FFF00" shape=box];
+  s3 [label="Step 3 · Non-Destructive MCP Config Merge\nBackup ~/.hermes/config.yaml.bak-<ts> & splice mcp_servers.papergraph\nAuthorization: Bearer ${PGIS_API_TOKEN} · timeout: 120\n(Preserves all comments; idempotent no-op when already current)" color="#7FFF00" fontcolor="#7FFF00" shape=box];
 
-  s4 [label="Step 4 · Pinned Skill Install (2e9fa9d)\nscripts/update_skill.sh 2e9fa9d\n-> ~/.hermes/skills/research/papergraph-research/SKILL.md\n(v0.2.0 · SHA-256 verifiable)" color="#FF00FF" fontcolor="#FF00FF" shape=box];
+  s4 [label="Step 4 · SHA-256 Verified Skill Install (0643b2d)\nscripts/update_skill.sh 0643b2d (enforces SHA-256 BEFORE install)\nBackup old SKILL.md -> install 0644 v0.3.2 (85 lines)" color="#FF00FF" fontcolor="#FF00FF" shape=box];
 
   subgraph cluster_verify {
-    label="Step 5 · End-to-End Verification (scripts/verify_hermes_mcp.sh)"; labelloc=b; fontcolor="#00FF41"; color="#00FF41"; style=bold;
-    v1 [label="hermes mcp list &\nhermes mcp test papergraph\n(Confirm 8/8 tools discovered)" color="#00FF41" fontcolor="#00FF41" shape=component];
-    v2 [label="hermes skills list\n(Confirm papergraph-research enabled)" color="#00FF41" fontcolor="#00FF41" shape=component];
-    v3 [label="POST /api/context\nConfirm HTTP 200 + live markers:\n[Concept], [Extracted ...],\n[LEXICAL_INFERRED — NOT ENTAILMENT]" color="#00FF41" fontcolor="#00FF41" shape=component];
+    label="Step 5 · 6-Gate End-to-End Verification (scripts/verify_hermes_mcp.sh [--json])"; labelloc=b; fontcolor="#00FF41"; color="#00FF41"; style=bold;
+    v1 [label="Gates 1–4 · Hygiene & Pin Version\n/health · 0700/0600 dir+env chain\nWhole-file secret scan · SKILL >= v0.3.2" color="#00FF41" fontcolor="#00FF41" shape=component];
+    v2 [label="Gate 5 · Dynamic Manifest Sync\nGET /api/capabilities vs hermes mcp test\n(Confirm all 15/15 tools; reconnect if stale)" color="#00FF41" fontcolor="#00FF41" shape=component];
+    v3 [label="Gate 6 · Authenticated POST /api/context\nEnforce nonced untrusted delimiters + (P)\nCheck (C),(M),(E),(R) markers · 0600 save" color="#00FF41" fontcolor="#00FF41" shape=component];
   }
 
-  exp [label="Step 6 · Controlled Qwen3:4B Experiment\n• Fresh Hermes session (same prompt, docs, model, ctx)\n• No hints about prior errors\n• Save raw MCP responses + final report\n• Score 8 criteria: Original vs Revised" color="#CC66FF" fontcolor="#CC66FF" shape=box penwidth=2.5];
+  exp [label="Step 6 · Reconnect & Controlled Qwen3:4B Experiment\n• Run: hermes mcp reconnect papergraph\n• Fresh Hermes session (same prompt, docs, model, ctx)\n• Save raw MCP responses + final report · Score 8 rigor criteria" color="#CC66FF" fontcolor="#CC66FF" shape=box penwidth=2.5];
 
-  s1 -> err1 [label="timeout /\nunreachable" color="#FF4444" fontcolor="#FF4444" style=dashed];
-  s1 -> s2   [label="HTTP 200 ok" color="#00FF41" fontcolor="#00FF41"];
+  s0 -> err1 [label="preflight / auth /\nYAML failure" color="#FF4444" fontcolor="#FF4444" style=dashed];
+  s0 -> s2   [label="HTTP 200 ok +\nvalid YAML" color="#00FF41" fontcolor="#00FF41"];
   s2 -> s3   [color="#FFFF00"];
   s3 -> s4   [color="#7FFF00"];
   s4 -> v1   [color="#FF00FF"];

@@ -1,40 +1,40 @@
 digraph hermes_mcp_lan_topology {
   graph [bgcolor="black" rankdir=LR fontname="Courier New"
-         label="Hermes Agent + PGIS Cross-Machine LAN MCP Topology"
+         label="Hermes Agent + PGIS Cross-Machine LAN MCP Topology (v0.3.2 @ 0643b2d)"
          labelloc=t fontcolor="#00FF41" fontsize=16 pad=0.5 nodesep=0.5 ranksep=0.75];
   node  [style=filled fillcolor="#0a0a0a" fontname="Courier New"
          fontsize=10.5 penwidth=2.0];
   edge  [fontname="Courier New" fontsize=9.5 penwidth=2.0];
 
   subgraph cluster_server {
-    label="PGIS SERVER HOST (e.g. worlock · 192.168.1.85)"; fontcolor="#00FF41"; color="#00FF41"; style=bold;
+    label="PGIS SERVER HOST (worlock.local · DHCP reservation / mDNS)"; fontcolor="#00FF41"; color="#00FF41"; style=bold;
 
     subgraph cluster_stores {
-      label="Live Shared Scientific Memory (G_t)"; fontcolor="#00FFFF"; color="#00FFFF"; style=dashed;
+      label="Live Shared Scientific Memory (G_t = G_0..G_4)"; fontcolor="#00FFFF"; color="#00FFFF"; style=dashed;
       prod   [label="paper_proc_smrtevict.py\n(uninterrupted PDF ingestion)" color="#FF6600" fontcolor="#FF6600" shape=component];
-      neo4j  [label="Neo4j Knowledge Graph\nbolt://localhost:7687\n~382K nodes · ~13.1M rels\n43.6K+ papers" color="#00FFFF" fontcolor="#00FFFF" shape=cylinder];
-      sqlite [label="SQLite Document Store\npapers.db (WAL mode)\n~33.5K summaries + OCR cache" color="#00FFFF" fontcolor="#00FFFF" shape=cylinder];
+      neo4j  [label="Neo4j Knowledge Graph\nbolt://localhost:7687\n~382K+ nodes · ~13.1M+ rels\n44.2K+ papers (rotated pw)" color="#00FFFF" fontcolor="#00FFFF" shape=cylinder];
+      sqlite [label="SQLite Document & Consolidation Stores\npapers.db (WAL, ro) + consolidation.db\n(G_2..G_4 + quarantined anomaly queue)" color="#00FFFF" fontcolor="#00FFFF" shape=cylinder];
       prod -> sqlite [label="WAL write" color="#FF6600" fontcolor="#FF6600"];
       prod -> neo4j  [label="async sync" color="#FF6600" fontcolor="#FF6600" style=dashed];
     }
 
-    pgis [label="pgis.service (systemd --user)\n0.0.0.0:8787\n• POST /mcp (Streamable HTTP)\n• GET  /health · /api/status\n• POST /api/context · /api/query\n• Telemetry & Watermark Cache" color="#00FF41" fontcolor="#00FF41" shape=component];
-    tok  [label="Host Token File (0600)\n~/.config/paper_processor/pgis.token\nBearer / X-API-Key validation" color="#FFFF00" fontcolor="#FFFF00" shape=note];
-    fw   [label="LAN Firewall Boundary\nAllow TCP 8787 from 192.168.1.0/24\n(Block WAN / public internet)" color="#FF4444" fontcolor="#FF4444" shape=diamond];
+    pgis [label="pgis.service (hardened systemd unit)\n0.0.0.0:8787 (TLS recommended)\n• POST /mcp (14 ro + report_anomaly)\n• GET  /health (minimal) · /api/capabilities\n• POST /api/context · /api/query · /api/anomalies\n• Localhost-only /api/consolidation/control" color="#00FF41" fontcolor="#00FF41" shape=component];
+    tok  [label="Host Secrets (0600)\n~/.config/paper_processor/pgis.token\n~/.config/paper_processor/pgis.env\n(NEO4J_PASSWORD, TLS, PGIS_CONTROL_TOKEN)" color="#FFFF00" fontcolor="#FFFF00" shape=note];
+    fw   [label="LAN Firewall Boundary\nAllow TCP 8787 from 192.168.1.0/24\nDENY in on wgpia0 (VPN) & WAN" color="#FF4444" fontcolor="#FF4444" shape=diamond];
 
     pgis -> neo4j  [label="READ_ACCESS" color="#00FFFF" fontcolor="#00FFFF"];
-    pgis -> sqlite [label="mode=ro" color="#00FFFF" fontcolor="#00FFFF"];
+    pgis -> sqlite [label="ro + quarantined\nanomaly queue" color="#00FFFF" fontcolor="#00FFFF"];
     tok  -> pgis   [style=dotted color="#FFFF00"];
-    fw   -> pgis   [label="LAN HTTP(S)" color="#00FF41" fontcolor="#00FF41"];
+    fw   -> pgis   [label="LAN HTTPS (TLS)" color="#00FF41" fontcolor="#00FF41"];
   }
 
   subgraph cluster_client {
-    label="HERMES LAN CLIENT HOST (e.g. smduck · 192.168.1.138)"; fontcolor="#FF00FF"; color="#FF00FF"; style=bold;
+    label="HERMES LAN CLIENT HOST (e.g. smduck.local)"; fontcolor="#FF00FF"; color="#FF00FF"; style=bold;
 
-    envfile [label="~/.hermes/.env (mode 0600)\nPGIS_API_TOKEN=pgis_...\n(Secrets isolated from YAML)" color="#FFFF00" fontcolor="#FFFF00" shape=note];
-    cfgfile [label="~/.hermes/config.yaml\nmcp_servers.papergraph:\n  url: http://192.168.1.85:8787/mcp\n  Authorization: Bearer ${PGIS_API_TOKEN}" color="#7FFF00" fontcolor="#7FFF00" shape=note];
-    skill   [label="~/.hermes/skills/research/\npapergraph-research/SKILL.md\nPinned v0.2.0 @ commit 2e9fa9d\n(Epistemic Policy Π + 6-Pt Audit V)" color="#00FFFF" fontcolor="#00FFFF" shape=note];
-    hermes  [label="Hermes Agent Runtime\n• Discovers 8 MCP tools\n• Injects SKILL.md policy\n• Bounded 1–3 retrieval rounds" color="#FF00FF" fontcolor="#FF00FF" shape=component penwidth=2.5];
+    envfile [label="~/.hermes/.env (mode 0600)\nPGIS_API_TOKEN=pgis_...\n(Secrets isolated; --token-stdin)" color="#FFFF00" fontcolor="#FFFF00" shape=note];
+    cfgfile [label="~/.hermes/config.yaml\nmcp_servers.papergraph:\n  url: https://worlock.local:8787/mcp\n  Authorization: Bearer ${PGIS_API_TOKEN}\n  timeout: 120" color="#7FFF00" fontcolor="#7FFF00" shape=note];
+    skill   [label="~/.hermes/skills/research/\npapergraph-research/SKILL.md\nSHA-256 verified v0.3.2 @ 0643b2d\n(Epistemic Policy Π + 6-Pt Audit V)" color="#00FFFF" fontcolor="#00FFFF" shape=note];
+    hermes  [label="Hermes Agent Runtime\n• Discovers 15 MCP tools (manifest check)\n• Injects verified SKILL.md policy\n• Bounded 1–3 retrieval rounds" color="#FF00FF" fontcolor="#FF00FF" shape=component penwidth=2.5];
     llm     [label="Local Ollama Backend\nQwen3:4B / Nanbeige / etc.\n(Frozen Weights M_θ)" color="#CC66FF" fontcolor="#CC66FF" shape=box];
 
     envfile -> hermes [label="runtime env" color="#FFFF00" fontcolor="#FFFF00" style=dashed];
@@ -43,8 +43,8 @@ digraph hermes_mcp_lan_topology {
     hermes  -> llm    [label="prompt +\nK_{q,t}" color="#CC66FF" fontcolor="#CC66FF" dir=both];
   }
 
-  other [label="Additional LAN Hermes Clients\n(Workstation B, Laptops, CI)\nSame pinned skill @ 2e9fa9d" color="#888888" fontcolor="#CCCCCC" shape=box style="filled,dashed"];
+  other [label="Additional LAN Hermes Clients\n(Workstations, Laptops, CI)\nSame SHA-256 verified pin @ 0643b2d" color="#888888" fontcolor="#CCCCCC" shape=box style="filled,dashed"];
 
-  hermes -> fw [label="Streamable HTTP MCP\nBearer ${PGIS_API_TOKEN}\n8 read-only tools" color="#FF00FF" fontcolor="#FF00FF" dir=both];
+  hermes -> fw [label="Streamable HTTP(S) MCP\nBearer ${PGIS_API_TOKEN}\n14 ro + 1 quarantined write" color="#FF00FF" fontcolor="#FF00FF" dir=both];
   other  -> fw [label="LAN MCP / REST" color="#888888" fontcolor="#AAAAAA" style=dashed dir=both];
 }

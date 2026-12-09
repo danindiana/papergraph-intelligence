@@ -1,16 +1,28 @@
-# Optional systemd user unit for PaperGraph Intelligence Service (PGIS).
-# Operates completely independently of the live paper_proc ingestion process.
+# Systemd user unit for PaperGraph Intelligence Service (PGIS).
+# Operates independently of the live paper_proc ingestion process.
 #
-# Install:
-#   mkdir -p ~/.config/systemd/user
-#   cp configs/pgis.service ~/.config/systemd/user/pgis.service
-#   systemctl --user daemon-reload
-#   systemctl --user enable --now pgis.service
-#   systemctl --user status pgis.service
+# For production hosts, prefer the hardened system unit at configs/pgis-system.service
+# (which provides real RequiresMountsFor=, After=docker.service, and ProtectSystem=strict).
+#
+# Required prerequisites (user unit):
+#   1. Create 0600 credentials file (see configs/pgis.env.example):
+#        install -m 0600 configs/pgis.env.example ~/.config/paper_processor/pgis.env
+#        $EDITOR ~/.config/paper_processor/pgis.env   # set NEO4J_PASSWORD (never password123)
+#   2. Enable lingering so the unit actually survives logout and reboot:
+#        sudo loginctl enable-linger "$USER"
+#        loginctl show-user "$USER" -p Linger         # expect Linger=yes
+#   3. Install & start:
+#        mkdir -p ~/.config/systemd/user
+#        cp configs/pgis.service ~/.config/systemd/user/pgis.service
+#        systemctl --user daemon-reload
+#        systemctl --user enable --now pgis.service
+#        systemctl --user status pgis.service
 
 [Unit]
-Description=PaperGraph Intelligence Service (PGIS) — Scientific Knowledge MCP Server
-After=network-online.target
+Description=PaperGraph Intelligence Service (PGIS) — Scientific Knowledge MCP Server (user unit)
+# Note: network-online.target is not meaningful in systemd --user; rely on ExecStartPre + Restart.
+StartLimitIntervalSec=120
+StartLimitBurst=10
 
 [Service]
 Type=simple
@@ -19,9 +31,20 @@ Environment=PGIS_HOST=0.0.0.0
 Environment=PGIS_PORT=8787
 Environment=NEO4J_URI=bolt://localhost:7687
 Environment=PAPER_PROCESSOR_DB=/mnt/nvme_staging/paper_processor_data/papers.db
+Environment=PAPER_CONSOLIDATOR_DB=/mnt/nvme_staging/paper_processor_data/consolidation.db
+# Required 0600 EnvironmentFile containing NEO4J_PASSWORD (and optional TLS / control-plane vars)
+EnvironmentFile=%h/.config/paper_processor/pgis.env
+
+# Wait up to 60s for the NVMe DB path and Neo4j Bolt port before launching PGIS
+ExecStartPre=/bin/bash -c 'for i in $(seq 1 30); do [ -f "$PAPER_PROCESSOR_DB" ] && (exec 3<>/dev/tcp/127.0.0.1/7687) 2>/dev/null && exit 0; sleep 2; done; echo "Timed out waiting for DB or Neo4j Bolt" >&2; exit 1'
 ExecStart=/home/jeb/programs/python_programs/paper_processor/.venv/bin/python -m pgis serve
+
 Restart=on-failure
 RestartSec=5
+TimeoutStopSec=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+MemoryMax=8G
 
 [Install]
 WantedBy=default.target

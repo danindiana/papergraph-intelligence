@@ -17,6 +17,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Iterator
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -606,6 +607,12 @@ class _TxConnProxy:
 
 def now_iso() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def now_utc_iso(offset_seconds: float = 0.0) -> str:
+    """DST-safe UTC ISO-8601 timestamp."""
+    dt = datetime.fromtimestamp(time.time() + offset_seconds, tz=timezone.utc)
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def stable_id(prefix: str, key: str) -> str:
@@ -3482,8 +3489,10 @@ class ConsolidationStore:
         """Validate, deduplicate, rate-limit, and enqueue an untrusted agent anomaly lead.
 
         NEVER modifies scientific entities directly — strictly enqueues for controlled audit!
+        Uses UTC timestamps for DST-safe rate limiting and atomic BEGIN IMMEDIATE +
+        ON CONFLICT(fingerprint) DO NOTHING to eliminate concurrent insert races (G8).
         """
-        ts = now_iso()
+        ts = now_utc_iso()
         ents = sorted(str(e).strip() for e in (entity_ids or []) if str(e).strip())
         fp_src = f"{anomaly_type.lower()}::{tool_used.lower()}::{'|'.join(ents)}::{query_text.strip().lower()[:120]}"
         fp = hashlib.sha256(fp_src.encode("utf-8")).hexdigest()[:20]
@@ -3491,39 +3500,29 @@ class ConsolidationStore:
 
         conn = self._connect()
         try:
-            # Rate limit check (per reporter over last hour)
-            hour_ago = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - 3600))
+            conn.execute("BEGIN IMMEDIATE")
+            # Rate limit check (per reporter over last 3600s in UTC — immune to DST shifts)
+            hour_ago = now_utc_iso(-3600.0)
             recent_cnt = conn.execute(
                 "SELECT COUNT(*) FROM anomaly_reports WHERE reporter_id = ? AND created_at >= ?",
                 (reporter_id, hour_ago),
             ).fetchone()[0]
             if int(recent_cnt) >= max_per_hour:
+                conn.rollback()
                 return {
                     "accepted": False,
                     "disposition": "rate_limited",
                     "error": f"Rate limit exceeded ({max_per_hour} anomaly reports/hour).",
                 }
 
-            existing = conn.execute(
-                "SELECT report_id, disposition FROM anomaly_reports WHERE fingerprint = ?",
-                (fp,),
-            ).fetchone()
-            if existing:
-                return {
-                    "accepted": True,
-                    "duplicate": True,
-                    "report_id": existing["report_id"],
-                    "disposition": "duplicate",
-                    "existing_disposition": existing["disposition"],
-                }
-
-            conn.execute(
+            cur = conn.execute(
                 """
                 INSERT INTO anomaly_reports (
                     report_id, fingerprint, reporter_id, query_text, tool_used,
                     corpus_watermark, entity_ids_json, anomaly_type, explanation,
                     supporting_evidence, disposition, created_at, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_investigation', ?, ?)
+                ON CONFLICT(fingerprint) DO NOTHING
                 """,
                 (
                     rid,
@@ -3540,7 +3539,25 @@ class ConsolidationStore:
                     ts,
                 ),
             )
+            if cur.rowcount == 0:
+                existing = conn.execute(
+                    "SELECT report_id, disposition FROM anomaly_reports WHERE fingerprint = ?",
+                    (fp,),
+                ).fetchone()
+                conn.rollback()
+                return {
+                    "accepted": True,
+                    "duplicate": True,
+                    "report_id": existing["report_id"] if existing else rid,
+                    "disposition": "duplicate",
+                    "existing_disposition": (
+                        existing["disposition"] if existing else "unknown"
+                    ),
+                }
             conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
         finally:
             conn.close()
 

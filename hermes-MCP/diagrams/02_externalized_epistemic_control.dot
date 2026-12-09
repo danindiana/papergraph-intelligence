@@ -9,25 +9,25 @@ digraph externalized_epistemic_control {
   task [label="Scientific / Technical Research Task\n(Identical prompt, documents, model, context window)" color="#FFFFFF" fontcolor="#FFFFFF" shape=box];
 
   subgraph cluster_external {
-    label="EXTERNALIZED COGNITIVE & EPISTEMIC INFRASTRUCTURE (Modified in commit 2e9fa9d)"; fontcolor="#00FF41"; color="#00FF41"; style=bold;
+    label="EXTERNALIZED COGNITIVE & EPISTEMIC INFRASTRUCTURE (v0.3.2 @ commit 0643b2d)"; fontcolor="#00FF41"; color="#00FF41"; style=bold;
 
-    G [label="G_t — Persistent Scientific Memory\nLive Neo4j (~382K nodes, ~13.1M rels)\n+ SQLite WAL (~33.5K papers + OCR)\nContinuous autonomous ingestion" color="#00FFFF" fontcolor="#00FFFF" shape=cylinder];
+    G [label="G_t — Persistent Consolidated Scientific Memory (G_0..G_4)\nLive Neo4j (~382K+ nodes, ~13.1M+ rels) + SQLite WAL\n+ consolidation.db (Canonical Concepts, Formal Mechanisms, G_4 Edges)" color="#00FFFF" fontcolor="#00FFFF" shape=cylinder];
 
     subgraph cluster_R {
-      label="R — PGIS Retrieval & Epistemic Labeling Infrastructure (Server-Side)"; fontcolor="#7FFF00"; color="#7FFF00"; style=dashed;
-      r_graph [label="Graph Interface (pgis/graph_store.py)\n• provenance_legend on expand & connections\n• Explicit vs lexical-inferred link separation\n• entity_type: Concept (not a paper title)" color="#7FFF00" fontcolor="#7FFF00" shape=box];
-      r_doc   [label="Document Store (pgis/doc_store.py)\n• Improved paper-title extraction\n• Rejects generic meta-phrases\n  (e.g. 'the X Research Paper')" color="#7FFF00" fontcolor="#7FFF00" shape=box];
-      r_ret   [label="Retrieval Engine (pgis/retrieval.py)\n• Unambiguous entity prefixes:\n  Concept:X · Algorithm:Y · Paper(file:Z)" color="#7FFF00" fontcolor="#7FFF00" shape=box];
-      r_ctx   [label="Context Builder (pgis/context_builder.py)\n• [LEXICAL_INFERRED — NOT ENTAILMENT]\n• [EXPLICIT_EXTRACTION]\n• [Extracted Proposition/Theorem | file:...]\n• Token-budgeted K_q=(C,E,R,A,L,P)" color="#00FF41" fontcolor="#00FF41" shape=component penwidth=2.5];
+      label="R — PGIS Retrieval, Disambiguation & Epistemic Labeling (Server-Side)"; fontcolor="#7FFF00"; color="#7FFF00"; style=dashed;
+      r_graph [label="Graph & Consolidation Store (pgis/graph_store.py)\n• provenance_legend & hub-suppression (forensic_mode opt-in)\n• Disambiguated senses & canonical concept resolution\n• entity_type: Concept (not a paper title)" color="#7FFF00" fontcolor="#7FFF00" shape=box];
+      r_doc   [label="Document Store (pgis/doc_store.py)\n• 5-dimension provenance audit (get_provenance)\n• Rejects generic meta-phrases in titles\n• Verbatim PDF/OCR lookup (get_source_passage)" color="#7FFF00" fontcolor="#7FFF00" shape=box];
+      r_ret   [label="Retrieval Engine (pgis/retrieval.py)\n• 15 MCP tools (14 read-only + quarantined report_anomaly)\n• Formal mechanisms, SymPy equivalences, compositions\n• Unambiguous prefixes: Concept:X · Algorithm:Y · Paper(file:Z)" color="#7FFF00" fontcolor="#7FFF00" shape=box];
+      r_ctx   [label="Context Builder (pgis/context_builder.py)\n• Token-budgeted 7-section packet K_q=(C,M,E,R,A,L,P)\n• [CanonicalConcept] · [LEXICAL_INFERRED — NOT ENTAILMENT]\n• Per-request nonced untrusted-corpus delimiters +\n  forged-sentinel neutralization" color="#00FF41" fontcolor="#00FF41" shape=component penwidth=2.5];
 
       r_graph -> r_ret [color="#7FFF00"];
       r_doc   -> r_ret [color="#7FFF00"];
       r_ret   -> r_ctx [color="#00FF41"];
     }
 
-    Pi [label="Π — Hermes Reasoning Policy (Client-Side SKILL.md v0.2.0)\n• 6 Required Epistemic Categories\n• 12 Non-Negotiable Epistemic Rules\n  (training vs inference, trend vs universal law,\n   concept vs paper title, relevance != entailment)\n• Certainty Downgrade Rule" color="#FF00FF" fontcolor="#FF00FF" shape=component];
+    Pi [label="Π — Hermes Reasoning Policy (SHA-256 Verified SKILL.md v0.3.2)\n• 6 Required Epistemic Categories (incl. symbolic vs analogy)\n• 16 Non-Negotiable Epistemic Rules (sense disambiguation,\n  empty-conflict abstention, canonical vs assignment status,\n  intrinsic vs composite ranking, certainty downgrade)" color="#FF00FF" fontcolor="#FF00FF" shape=component];
 
-    V [label="V — Evidence Verification Procedure\n• Verbatim check via get_source_passage\n• Mandatory 6-Point Final Evidence Audit\n(Caveat: still executed by M_θ, not an\n independent formal scientific verifier)" color="#FFFF00" fontcolor="#FFFF00" shape=diamond];
+    V [label="V — Evidence Verification Procedure\n• Verbatim check via get_source_passage & get_provenance\n• Mandatory 6-Point Final Evidence Audit\n• Optional anomaly lead via report_anomaly (quarantined)\n(Caveat: still executed by M_θ, not an independent formal verifier)" color="#FFFF00" fontcolor="#FFFF00" shape=diamond];
 
     G -> r_graph [color="#00FFFF"];
     G -> r_doc   [color="#00FFFF"];
@@ -42,6 +42,6 @@ digraph externalized_epistemic_control {
   r_ctx -> M     [label="labeled K_{q,t}" color="#00FF41" fontcolor="#00FF41"];
   Pi    -> M     [label="epistemic rules" color="#FF00FF" fontcolor="#FF00FF"];
   M     -> V     [label="draft claims" color="#FFFF00" fontcolor="#FFFF00"];
-  V     -> r_doc [label="get_source_passage\n(verify verbatim)" color="#00FFFF" fontcolor="#00FFFF" style=dashed];
+  V     -> r_doc [label="get_source_passage /\nget_provenance" color="#00FFFF" fontcolor="#00FFFF" style=dashed];
   V     -> out   [label="downgraded &\naudited output" color="#00FF41" fontcolor="#00FF41"];
 }

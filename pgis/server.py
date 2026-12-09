@@ -18,8 +18,6 @@ from pgis import __version__
 from pgis.config import PGISConfig
 from pgis.mcp_server import (
     MCPHandler,
-    TOOL_DEFINITIONS,
-    TOOL_MANIFEST_VERSION,
     get_version_manifest,
 )
 from pgis.retrieval import RetrievalService
@@ -70,21 +68,46 @@ def _extract_token(request: Request) -> str:
     return ""
 
 
+_LOCALHOST_IPS = ("127.0.0.1", "::1", "localhost")
+_PROXY_HDRS = (
+    "x-forwarded-for",
+    "x-real-ip",
+    "forwarded",
+    "x-forwarded-host",
+    "cf-connecting-ip",
+)
+
+
 def _client_ip(request: Request) -> str:
     if request.client and request.client.host:
         return request.client.host
     return "unknown"
 
 
+def _is_proxied(request: Request) -> bool:
+    return any(h in request.headers for h in _PROXY_HDRS)
+
+
+def _constant_time_token_eq(supplied: str, expected: str) -> bool:
+    """Timing-safe UTF-8 byte comparison that never raises TypeError on non-ASCII input."""
+    if not supplied or not expected:
+        return False
+    try:
+        return hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
+    except Exception:
+        return False
+
+
 def _verify_auth(request: Request, config: PGISConfig) -> None:
-    if config.allow_unauthenticated_localhost and _client_ip(request) in (
-        "127.0.0.1",
-        "::1",
-        "localhost",
+    # Never honor a localhost bypass when proxy headers are present (G2).
+    if (
+        config.allow_unauthenticated_localhost
+        and not _is_proxied(request)
+        and _client_ip(request) in _LOCALHOST_IPS
     ):
         return
     supplied = _extract_token(request)
-    if not supplied or not hmac.compare_digest(supplied, config.api_token):
+    if not _constant_time_token_eq(supplied, config.api_token):
         raise HTTPException(
             status_code=401,
             detail="Unauthorized: valid Bearer token or X-API-Key header required.",
@@ -92,10 +115,37 @@ def _verify_auth(request: Request, config: PGISConfig) -> None:
         )
 
 
+def _verify_control_auth(request: Request, config: PGISConfig) -> None:
+    """Strict authorization for the write control plane (never unauthenticated, never proxied)."""
+    if _is_proxied(request) or _client_ip(request) not in _LOCALHOST_IPS:
+        raise HTTPException(
+            status_code=403,
+            detail="Consolidation control is restricted to direct (non-proxied) localhost clients.",
+        )
+    if config.control_token:
+        supplied_ctrl = request.headers.get(
+            "x-pgis-control-token", ""
+        ).strip() or _extract_token(request)
+        if not _constant_time_token_eq(supplied_ctrl, config.control_token):
+            raise HTTPException(
+                status_code=401,
+                detail="Unauthorized: valid PGIS_CONTROL_TOKEN required for control plane.",
+                headers={"WWW-Authenticate": 'Bearer realm="pgis-control"'},
+            )
+        return
+    supplied = _extract_token(request)
+    if not _constant_time_token_eq(supplied, config.api_token):
+        raise HTTPException(
+            status_code=401,
+            detail="Unauthorized: valid Bearer token required for control plane.",
+            headers={"WWW-Authenticate": 'Bearer realm="pgis"'},
+        )
+
+
 def create_app(config: PGISConfig) -> FastAPI:
     retrieval = RetrievalService(config)
     telemetry = TelemetryStore(max_recent=30)
-    mcp = MCPHandler(retrieval, telemetry)
+    mcp = MCPHandler(retrieval, telemetry, readonly=config.readonly)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -121,23 +171,23 @@ def create_app(config: PGISConfig) -> FastAPI:
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
+        # Intentionally minimal (G5): capability/tool manifest lives on authenticated /api/capabilities.
         return {
             "status": "ok",
             "service": "pgis",
-            "version": __version__,
-            **get_version_manifest(),
         }
 
     @app.get("/api/capabilities")
     async def api_capabilities(request: Request) -> dict[str, Any]:
         """Expose server, schema, algorithm, ranking, and tool-manifest versions plus refresh instructions."""
         _verify_auth(request, config)
+        manifest = get_version_manifest(readonly=config.readonly)
         return {
             "service": "pgis",
-            **get_version_manifest(),
+            **manifest,
             "mcp_capability_refresh_procedure": [
                 "1. Verify server manifest via GET /api/capabilities or MCP initialize.",
-                "2. In Hermes Agent or remote MCP clients, reconnect the `papergraph` MCP server (e.g., restart Hermes session or run `hermes mcp reconnect papergraph` / re-invoke `tools/list`) so cached pre-upgrade 8-tool manifests are replaced by all 15 tools.",
+                f"2. In Hermes Agent or remote MCP clients, reconnect the `papergraph` MCP server (e.g., restart Hermes session or run `hermes mcp reconnect papergraph` / re-invoke `tools/list`) so cached pre-upgrade 8-tool manifests are replaced by all {manifest['tool_count']} active tools.",
                 "3. Verify no client-side tool allowlist filters out `resolve_concept`, `search_mechanisms`, `find_equivalences`, `get_mechanism`, `find_compositions`, `get_provenance`, or `report_anomaly`.",
                 "4. Update Hermes skill `papergraph-research` to v0.3.2+.",
             ],
@@ -223,7 +273,7 @@ def create_app(config: PGISConfig) -> FastAPI:
                 )
                 if resp is not None:
                     responses.append(resp)
-            headers = {"X-PGIS-Tool-Manifest-Version": TOOL_MANIFEST_VERSION}
+            headers = {"X-PGIS-Tool-Manifest-Version": mcp.active_manifest_version}
             if sid:
                 headers["Mcp-Session-Id"] = sid
             if not responses:
@@ -252,15 +302,15 @@ def create_app(config: PGISConfig) -> FastAPI:
         ):
             return JSONResponse(
                 status_code=404,
-                headers={"X-PGIS-Tool-Manifest-Version": TOOL_MANIFEST_VERSION},
+                headers={"X-PGIS-Tool-Manifest-Version": mcp.active_manifest_version},
                 content={
                     "jsonrpc": "2.0",
                     "id": body.get("id"),
                     "error": {
                         "code": -32001,
                         "message": (
-                            f"Unknown or expired Mcp-Session-Id (server manifest {TOOL_MANIFEST_VERSION}). "
-                            "Re-initialize MCP session and invoke tools/list to discover all 15 tools."
+                            f"Unknown or expired Mcp-Session-Id (server manifest {mcp.active_manifest_version}). "
+                            f"Re-initialize MCP session and invoke tools/list to discover all {len(mcp.active_tool_definitions)} tools."
                         ),
                     },
                 },
@@ -274,7 +324,7 @@ def create_app(config: PGISConfig) -> FastAPI:
                 declared_client_tools=declared_tools,
             )
         )
-        headers = {"X-PGIS-Tool-Manifest-Version": TOOL_MANIFEST_VERSION}
+        headers = {"X-PGIS-Tool-Manifest-Version": mcp.active_manifest_version}
         if sid:
             headers["Mcp-Session-Id"] = sid
         if resp is None:
@@ -293,17 +343,18 @@ def create_app(config: PGISConfig) -> FastAPI:
         return {
             "service": "pgis",
             "version": __version__,
-            "versions": get_version_manifest(),
+            "versions": get_version_manifest(readonly=config.readonly),
             "status": "running",
             "listening": {
                 "host": config.host,
                 "port": config.port,
                 "tls_enabled": bool(config.ssl_certfile and config.ssl_keyfile),
                 "auth_required": not config.allow_unauthenticated_localhost,
+                "readonly_mode": config.readonly,
                 "token_file": str(config.token_path),
                 **endpoints,
             },
-            "tools": [t["name"] for t in TOOL_DEFINITIONS],
+            "tools": list(mcp.active_tool_names),
             **snap,
             "telemetry": telemetry.snapshot(),
         }
@@ -311,6 +362,11 @@ def create_app(config: PGISConfig) -> FastAPI:
     @app.post("/api/query")
     async def api_query(req: QueryRequest, request: Request) -> dict[str, Any]:
         _verify_auth(request, config)
+        if config.readonly:
+            raise HTTPException(
+                status_code=403,
+                detail="Anomaly submission is disabled because PGIS is running in read-only mode (PGIS_READONLY=1).",
+            )
         ip = _client_ip(request)
         tool = req.tool
         if tool == "search_papers":
@@ -353,6 +409,11 @@ def create_app(config: PGISConfig) -> FastAPI:
     async def api_context(req: ContextRequest, request: Request) -> dict[str, Any]:
         """Retrieval-first context injection endpoint for non-tool-calling local LLMs."""
         _verify_auth(request, config)
+        if config.readonly:
+            raise HTTPException(
+                status_code=403,
+                detail="Anomaly submission is disabled because PGIS is running in read-only mode (PGIS_READONLY=1).",
+            )
         ip = _client_ip(request)
         args = {
             "question": req.question,
@@ -395,13 +456,8 @@ def create_app(config: PGISConfig) -> FastAPI:
     async def api_consolidation_control(
         req: ConsolidationControlRequest, request: Request
     ) -> dict[str, Any]:
-        """Localhost-only control plane for Paper Wizard TUI (pause/resume/rate/batch_size)."""
-        _verify_auth(request, config)
-        if _client_ip(request) not in ("127.0.0.1", "::1", "localhost"):
-            raise HTTPException(
-                status_code=403,
-                detail="Consolidation control is restricted to localhost clients.",
-            )
+        """Direct localhost-only, token-gated control plane for Paper Wizard TUI."""
+        _verify_control_auth(request, config)
         from paper_consolidator.store import ConsolidationStore
 
         def _apply() -> dict[str, Any]:
@@ -435,6 +491,11 @@ def create_app(config: PGISConfig) -> FastAPI:
         canonical concepts, mechanisms, or graph relationships.
         """
         _verify_auth(request, config)
+        if config.readonly:
+            raise HTTPException(
+                status_code=403,
+                detail="Anomaly submission is disabled because PGIS is running in read-only mode (PGIS_READONLY=1).",
+            )
         ip = _client_ip(request)
         return await anyio.to_thread.run_sync(
             lambda: retrieval.report_anomaly(
@@ -482,7 +543,7 @@ def create_app(config: PGISConfig) -> FastAPI:
                 "    headers:\n"
                 '      Authorization: "Bearer ${PGIS_API_TOKEN}"\n'
                 "    connect_timeout: 15\n"
-                "    timeout: 30\n"
+                "    timeout: 120\n"
             ),
         }
 

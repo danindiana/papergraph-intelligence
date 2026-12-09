@@ -1410,7 +1410,9 @@ def test_ddpm_link_score_consistency_ranking_separation_and_stale_session_404(tm
         api_token="test_token",
         ensure_fulltext_indexes=False,
     )
-    client = TestClient(create_app(pcfg))
+    app = create_app(pcfg)
+    app.state.retrieval.graph.search_papers = lambda *a, **k: []
+    client = TestClient(app)
     hdrs = {"Authorization": "Bearer test_token"}
 
     stale_resp = client.post(

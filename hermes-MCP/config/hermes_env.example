@@ -1,10 +1,16 @@
 # Example Hermes Agent environment file entries for PGIS (~/.hermes/.env)
 #
-# Permissions MUST be restricted to owner-only read/write:
+# Permissions MUST be restricted to owner-only read/write (and ~/.hermes to 0700):
+#   chmod 700 ~/.hermes
 #   chmod 600 ~/.hermes/.env
 #
 # Obtain the token on the PGIS host with:
 #   .venv/bin/python -m pgis token --show
+#   # or pipe directly to the installer without exposing the token on argv:
+#   # ssh pgis-host 'cat ~/.config/paper_processor/pgis.token' \
+#   #   | ./hermes-MCP/scripts/install_hermes_client.sh --url https://worlock.local:8787 --token-stdin
 #
-# Strip any angle brackets (< >) — the raw token starts directly with `pgis_`.
+# Strip any angle brackets (< >), quotes, or trailing CR/LF whitespace.
+# Generated tokens begin with `pgis_`; custom high-entropy tokens (>= 24 chars) are also supported.
+# Keep exactly ONE PGIS_API_TOKEN= line in ~/.hermes/.env.
 PGIS_API_TOKEN=pgis_REPLACE_WITH_TOKEN_FROM_PGIS_HOST

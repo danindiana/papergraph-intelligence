@@ -53,3 +53,7 @@ neo4j_viz/logs/
 neo4j_viz/import/
 neo4j_viz/plugins/
 .ocr_cache/
+
+# PGIS verification / experiment packets
+hermes-MCP/*.json
+pgis_packet*.json
