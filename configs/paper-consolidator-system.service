@@ -1,0 +1,78 @@
+# Hardened systemd SYSTEM unit for the Paper Consolidator (G2/G3/G4).
+#
+# Supersedes configs/paper-consolidator.service (a --user unit) for supervised
+# deployment. Three defects in that unit made it unusable as written, all of
+# which are corrected here:
+#
+#   1. Restart=on-failure — the consolidator's real-world stop on 2026-12-08
+#      20:21:28 was a clean SIGTERM shutdown (exit 0), which `on-failure` does
+#      not restart. The pipeline then sat idle for three days while ingestion
+#      kept advancing. A continuous worker needs Restart=always.
+#   2. No NEO4J_PASSWORD and no EnvironmentFile — the unit would have fallen
+#      back to the hardcoded DEFAULT_NEO4J_PASSWORD in
+#      paper_consolidator/config.py and failed to authenticate. The manual
+#      launches only worked because they inherited a shell environment.
+#   3. No RequiresMountsFor/After ordering — the stores live on
+#      /mnt/nvme_staging behind a Docker-hosted Neo4j, so a boot-time start
+#      could precede either.
+#
+# Install:
+#   sudo cp configs/paper-consolidator-system.service /etc/systemd/system/paper-consolidator.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now paper-consolidator.service
+#   systemctl status paper-consolidator.service
+#
+# Rollback:
+#   sudo systemctl disable --now paper-consolidator.service
+#   sudo rm /etc/systemd/system/paper-consolidator.service
+#   sudo systemctl daemon-reload
+# The consolidator holds no lock that outlives its process and every batch is
+# committed independently, so stopping it at any point is safe; it resumes from
+# paper_checkpoints on next start.
+
+[Unit]
+Description=Paper Processor Scientific Knowledge Consolidator (G2/G3/G4)
+Wants=network-online.target
+After=network-online.target docker.service paper-processor-neo4j.service
+RequiresMountsFor=/mnt/nvme_staging
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=jeb
+Group=jeb
+WorkingDirectory=/home/jeb/programs/python_programs/paper_processor
+Environment=NEO4J_URI=bolt://localhost:7687
+Environment=PAPER_PROCESSOR_DB=/mnt/nvme_staging/paper_processor_data/papers.db
+Environment=PAPER_CONSOLIDATOR_DB=/mnt/nvme_staging/paper_processor_data/consolidation.db
+Environment=CONSOLIDATOR_LLM_ENABLED=false
+Environment=CONSOLIDATOR_BATCH_SIZE=25
+Environment=CONSOLIDATOR_RATE_PER_MIN=60
+EnvironmentFile=/home/jeb/.config/paper_processor/pgis.env
+
+# Wait for both the store and Neo4j Bolt before starting, mirroring pgis.service.
+ExecStartPre=/bin/bash -c 'for i in $(seq 1 30); do [ -f "$PAPER_CONSOLIDATOR_DB" ] && (exec 3<>/dev/tcp/127.0.0.1/7687) 2>/dev/null && exit 0; sleep 2; done; echo "Timed out waiting for consolidation DB or Neo4j Bolt" >&2; exit 1'
+ExecStart=/home/jeb/programs/python_programs/paper_processor/.venv/bin/python -m paper_consolidator serve
+
+# A clean exit must also restart: see defect 1 above.
+Restart=always
+RestartSec=10
+TimeoutStopSec=30
+
+# Systemd sandboxing & resource limits
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/mnt/nvme_staging/paper_processor_data /home/jeb/.config/paper_processor
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=6G
+CPUWeight=50
+IOWeight=50
+
+[Install]
+WantedBy=multi-user.target

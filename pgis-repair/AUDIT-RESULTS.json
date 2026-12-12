@@ -1,0 +1,64 @@
+{
+  "collected_at": "2026-12-12T03:01:13.889880+00:00",
+  "live_counters": {
+    "papers_db.papers": 34334,
+    "papers_db.max_updated_at": "2026-12-11T20:55:48",
+    "consolidation.paper_checkpoints": 34316,
+    "consolidation.canonical_concepts": 87564,
+    "consolidation.duplicate_key_groups": 1042,
+    "consolidation.scientific_claims": 104606,
+    "consolidation.scientific_relationships": 46846,
+    "consolidation.dangling_subj_targets": 35320,
+    "consolidation.revision_history": 572,
+    "consolidation.control": {
+      "service_state": "running",
+      "current_task": "idle",
+      "last_checkpoint_at": "2026-12-11T21:01:08",
+      "last_heartbeat_at": "2026-12-11T21:01:11",
+      "papers_per_min": 669.79
+    },
+    "consolidation.anomaly_dispositions": {
+      "confirmed": 6,
+      "corrected": 1
+    }
+  },
+  "services": {
+    "pgis.service": {
+      "MainPID": "406232",
+      "NRestarts": "0",
+      "ExecMainStartTimestamp": "Fri 2026-12-11 20:53:43 CST",
+      "ActiveState": "active"
+    },
+    "paper-consolidator.service": {
+      "MainPID": "404713",
+      "NRestarts": "0",
+      "ExecMainStartTimestamp": "Fri 2026-12-11 20:46:25 CST",
+      "ActiveState": "active"
+    }
+  },
+  "artifacts": {
+    "baseline_counters": "data/baseline_counters.json",
+    "store_reconciliation": "data/reconciliation_summary.json",
+    "reconciliation_manifest": "data/reconciliation_manifest.jsonl.gz",
+    "theorem_frame": "data/theorem_frame_summary.json",
+    "theorem_frame_index": "data/theorem_frame.jsonl.gz",
+    "theorem_sample": "data/theorem_sample.jsonl",
+    "theorem_name_collisions": "data/theorem_name_collisions.json",
+    "canonical_duplicate_pattern": "data/canonical_duplicate_pattern.json",
+    "exact_id_before": "data/repro_exact_id_before.json",
+    "exact_id_after": "data/repro_exact_id_after.json"
+  },
+  "key_findings": {
+    "consolidation_stall_cause": "absent worker; SIGTERM 2026-12-08T20:21:28, no supervision installed",
+    "exact_id_defect": "get_provenance returned found=true for every concept-shaped input, including non-existent and malformed ids",
+    "false_corrections": "all 7 anomaly reports auto-closed as corrected with zero material change",
+    "dangling_relationship_targets": "34,862 of 46,365 relationships target a subj: pseudo-id matching no CanonicalConcept",
+    "theorem_name_conflation": "15,856 of 66,009 paper-theorem edges share a name-keyed node; >=11,784 attributions necessarily wrong",
+    "theorem_source_verifiability": "4,139 of 54,163 theorem nodes (7.6%) have a retrievable original source",
+    "neo4j_only_papers": "8,481 papers in Neo4j only, source PDFs deleted; 10,921 theorems attributed solely to them",
+    "duplicate_paper_nodes": "945 duplicate :Paper hash groups; no Neo4j constraints exist at all",
+    "canonical_duplicate_keys": "1,042 groups, all size 2, 100% from the sense-disambiguation code path (a feature, not corruption)",
+    "empirical_conflict_verification": "unimplemented; 'verified' is defined as human_reviewed",
+    "credential_exposure": "paper_consolidator/config.py:15 defines a published DEFAULT_NEO4J_PASSWORD fallback, mirrored in 12 other tracked locations; rotation is mandatory -- see SECURITY-AUDIT.md S1"
+  }
+}

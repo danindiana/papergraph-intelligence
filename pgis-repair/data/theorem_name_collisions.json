@@ -1,0 +1,211 @@
+{
+  "multi_paper_names": 4072,
+  "generic": 44,
+  "generic_paper_attributions": 1258,
+  "substantive": 4028,
+  "substantive_paper_attributions": 14598,
+  "top_generic": [
+    {
+      "name": "Theorem 1",
+      "np": 426
+    },
+    {
+      "name": "Proposition 1",
+      "np": 293
+    },
+    {
+      "name": "Theorem 2",
+      "np": 224
+    },
+    {
+      "name": "Proposition 2",
+      "np": 77
+    },
+    {
+      "name": "Theorem 3",
+      "np": 39
+    },
+    {
+      "name": "Proposition",
+      "np": 27
+    },
+    {
+      "name": "Proposition 3",
+      "np": 20
+    },
+    {
+      "name": "Theorem",
+      "np": 13
+    },
+    {
+      "name": "Theorem 3.1",
+      "np": 11
+    },
+    {
+      "name": "Proposition 4",
+      "np": 9
+    },
+    {
+      "name": "Theorem 4",
+      "np": 8
+    },
+    {
+      "name": "Theorem 5",
+      "np": 7
+    },
+    {
+      "name": "Proposition 2.1",
+      "np": 6
+    },
+    {
+      "name": "Theorem 4.1",
+      "np": 6
+    },
+    {
+      "name": "Theorem 2.1",
+      "np": 6
+    },
+    {
+      "name": "Theorem 7",
+      "np": 5
+    },
+    {
+      "name": "Theorem 6",
+      "np": 4
+    },
+    {
+      "name": "Theorem 5.1",
+      "np": 4
+    },
+    {
+      "name": "Proposition 2.2",
+      "np": 4
+    },
+    {
+      "name": "Lemma 2",
+      "np": 4
+    },
+    {
+      "name": "Theorem 4.3",
+      "np": 4
+    },
+    {
+      "name": "Proposition 3.1",
+      "np": 4
+    },
+    {
+      "name": "Theorem 3.4",
+      "np": 4
+    },
+    {
+      "name": "Corollary 2",
+      "np": 4
+    },
+    {
+      "name": "Theorem 3.2",
+      "np": 4
+    }
+  ],
+  "top_substantive": [
+    {
+      "name": "Convergence Theorem",
+      "np": 384
+    },
+    {
+      "name": "Complexity Reduction Theorem",
+      "np": 287
+    },
+    {
+      "name": "Efficiency Theorem",
+      "np": 111
+    },
+    {
+      "name": "Optimization Objective",
+      "np": 79
+    },
+    {
+      "name": "Decoupling Theorem",
+      "np": 77
+    },
+    {
+      "name": "Scalability Theorem",
+      "np": 70
+    },
+    {
+      "name": "Performance Improvement Theorem",
+      "np": 67
+    },
+    {
+      "name": "Efficiency Proposition",
+      "np": 62
+    },
+    {
+      "name": "Complexity Bound",
+      "np": 54
+    },
+    {
+      "name": "Parameter Efficiency Theorem",
+      "np": 50
+    },
+    {
+      "name": "Performance Degradation Theorem",
+      "np": 49
+    },
+    {
+      "name": "Complexity Theorem",
+      "np": 48
+    },
+    {
+      "name": "Decoupling Principle",
+      "np": 46
+    },
+    {
+      "name": "Robustness Theorem",
+      "np": 43
+    },
+    {
+      "name": "Complexity Reduction Proposition",
+      "np": 43
+    },
+    {
+      "name": "Stability Theorem",
+      "np": 42
+    },
+    {
+      "name": "Performance Gap Theorem",
+      "np": 42
+    },
+    {
+      "name": "",
+      "np": 38
+    },
+    {
+      "name": "Generalization Theorem",
+      "np": 38
+    },
+    {
+      "name": "Consistency Theorem",
+      "np": 37
+    },
+    {
+      "name": "Reward Decomposition Theorem",
+      "np": 36
+    },
+    {
+      "name": "Performance Superiority Theorem",
+      "np": 34
+    },
+    {
+      "name": "Distillation Objective",
+      "np": 34
+    },
+    {
+      "name": "Robustness Proposition",
+      "np": 32
+    },
+    {
+      "name": "Decomposition Theorem",
+      "np": 32
+    }
+  ]
+}

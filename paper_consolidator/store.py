@@ -26,6 +26,7 @@ from paper_consolidator import (
     FUNDAMENTALITY_RANKING_VERSION,
     SCHEMA_VERSION,
 )
+from paper_consolidator.health import assess_pipeline_health
 
 # Complete typed scientific relationship vocabulary (Sections 3, 11, 13)
 SCIENTIFIC_RELATIONSHIP_TYPES: frozenset[str] = frozenset(
@@ -1421,6 +1422,48 @@ class ConsolidationStore:
                 (normalized_key,),
             ).fetchall()
             return [self._hydrate_canonical(r) for r in rows]
+        finally:
+            conn.close()
+
+    #: Tables reachable through `get_row_by_id`, each pinned to its primary key.
+    #: An allowlist rather than caller-supplied SQL identifiers, since table and
+    #: column names cannot be parameterized.
+    EXACT_LOOKUP_TABLES: dict[str, str] = {
+        "canonical_concepts": "canonical_id",
+        "concept_senses": "sense_id",
+        "scientific_claims": "claim_id",
+        "scientific_relationships": "rel_id",
+        "math_expressions": "expr_id",
+        "anomaly_reports": "report_id",
+        "revision_history": "revision_id",
+        "formal_mechanisms": "mechanism_id",
+        "scientific_primitives": "primitive_id",
+        "paper_checkpoints": "paper_hash",
+        "provenance_records": "paper_hash",
+    }
+
+    def get_row_by_id(
+        self, table: str, id_column: str, identifier: str
+    ) -> dict[str, Any] | None:
+        """Exact, single-row primary-key lookup against an allowlisted table.
+
+        Returns None on a miss so callers can report NOT_FOUND. Never performs
+        lexical, prefix or fuzzy matching.
+        """
+        if not self.available() or not identifier:
+            return None
+        expected = self.EXACT_LOOKUP_TABLES.get(table)
+        if expected is None or expected != id_column:
+            raise ValueError(
+                f"get_row_by_id: ({table!r}, {id_column!r}) is not an allowlisted exact-lookup target"
+            )
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                f"SELECT * FROM {table} WHERE {id_column} = ?",  # noqa: S608 - allowlisted above
+                (identifier,),
+            ).fetchone()
+            return dict(row) if row else None
         finally:
             conn.close()
 
@@ -2881,6 +2924,9 @@ class ConsolidationStore:
                 "schema_version": SCHEMA_VERSION,
                 "algo_version": ALGO_VERSION,
                 "control": ctrl,
+                "pipeline_health": assess_pipeline_health(
+                    ctrl, queue_depth=awaiting, failed=failed_papers
+                ),
                 "papers": {
                     "consolidated": completed_papers,
                     "awaiting_consolidation": awaiting,
@@ -3533,7 +3579,22 @@ class ConsolidationStore:
                     priority = MIN(audit_queue.priority, excluded.priority),
                     summary = excluded.summary,
                     details_json = excluded.details_json,
-                    updated_at = excluded.updated_at
+                    updated_at = excluded.updated_at,
+                    -- audit_id is a stable hash of (category, target_type, target_id),
+                    -- so re-enqueueing means "this target needs looking at again".
+                    -- Leaving a 'completed' row completed made the queue
+                    -- write-once: a reopened anomaly, or a fresh report about the
+                    -- same entity, could never be re-audited. Reset to pending and
+                    -- clear the stale resolution, but never disturb an item another
+                    -- worker is currently holding.
+                    status = CASE
+                        WHEN audit_queue.status = 'in_progress' THEN audit_queue.status
+                        ELSE 'pending'
+                    END,
+                    resolution_notes = CASE
+                        WHEN audit_queue.status = 'in_progress' THEN audit_queue.resolution_notes
+                        ELSE ''
+                    END
                 """,
                 (
                     aid,

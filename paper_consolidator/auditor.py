@@ -280,57 +280,112 @@ class KnowledgeIntegrityAuditor:
         ]
         query_text = str(details.get("query_text") or "").strip()
 
-        # Resolve candidate canonical IDs from entity_ids or query_text
+        # ── Resolve the entities the report actually names ───────────────────
+        #
+        # Only exact identifiers count. Lexically searching a paper hash or the
+        # report's prose finds whatever happens to share a word with it — for
+        # the Energy Optimality report, the query text
+        # "Energy Optimality Theorem spiking wireless s41467-022-34442-y"
+        # matched the unrelated clusters "Wireless Power Transfer" and
+        # "Spiking Activity", which were then repaired and the report closed as
+        # corrected. Guesses may be *inspected*, but must never support a
+        # correction claim.
         candidate_cids: list[str] = []
         candidate_mids: list[str] = []
+        unresolved_ids: list[str] = []
         for eid in entity_ids:
             if eid.startswith("cc_"):
-                candidate_cids.append(eid)
+                if self.store.get_canonical_by_id(eid):
+                    candidate_cids.append(eid)
+                else:
+                    unresolved_ids.append(eid)
             elif eid.startswith("mech_"):
-                candidate_mids.append(eid)
-            else:
-                # Try resolving by concept name or mechanism name
-                for cc in self.store.search_canonical_concepts(eid, limit=2):
-                    candidate_cids.append(cc["canonical_id"])
                 m = self.store.get_mechanism(eid)
-                if m:
-                    candidate_mids.append(m["mechanism_id"])
+                if m and m.get("mechanism_id") == eid:
+                    candidate_mids.append(eid)
+                else:
+                    unresolved_ids.append(eid)
+            else:
+                # A bare 16-hex token is a paper_hash. Papers are not canonical
+                # concepts and this auditor cannot repair them, so record the
+                # reference rather than resolving it to something else.
+                unresolved_ids.append(eid)
 
+        # Lexical candidates from prose are inspection-only and are tracked
+        # separately so they can never be mistaken for the reported entity.
+        inspected_only_cids: list[str] = []
         if not candidate_cids and not candidate_mids and query_text:
             for cc in self.store.search_canonical_concepts(query_text, limit=2):
-                candidate_cids.append(cc["canonical_id"])
-            for m in self.store.search_mechanisms(query_text, limit=2, min_score=0.5):
-                candidate_mids.append(m["mechanism_id"])
+                inspected_only_cids.append(cc["canonical_id"])
 
         if not candidate_cids and not candidate_mids:
-            self.store.update_anomaly_disposition(
-                report_id,
-                "insufficient_evidence",
-                "Could not locate any referenced canonical concept or mechanism in consolidation store.",
+            notes = (
+                "No exactly-identified canonical concept or mechanism in this report. "
+                f"Unresolved reference(s): {', '.join(unresolved_ids) or 'none'}. "
             )
-            return "insufficient_evidence", "No matching target entity found."
+            if unresolved_ids and any(
+                len(e) == 16 and all(c in "0123456789abcdef" for c in e.lower())
+                for e in unresolved_ids
+            ):
+                notes += (
+                    "The report concerns a Paper or a node attached to one (Theorem, Concept, "
+                    "Algorithm). This auditor repairs only canonical concepts and formal "
+                    "mechanisms, so the reported defect is out of its scope and remains open. "
+                )
+            if inspected_only_cids:
+                notes += (
+                    f"Lexical search of the report text suggested {', '.join(inspected_only_cids)}; "
+                    "not acted on, because a prose match is not the reported entity."
+                )
+            # A defect this auditor cannot reach is still a real defect.
+            disp = (
+                "confirmed"
+                if any(
+                    k in anomaly_type
+                    for k in (
+                        "hub",
+                        "false_positive",
+                        "missing_conflict",
+                        "provenance",
+                        "fabricat",
+                        "merge",
+                        "other",
+                    )
+                )
+                else "insufficient_evidence"
+            )
+            self.store.update_anomaly_disposition(report_id, disp, notes[:950])
+            return disp, notes
 
-        # Check canonical clusters for contamination
-        repaired_any = False
+        # Check canonical clusters for contamination.
+        # `material_changes` records only changes that actually occurred; a
+        # repair routine returning successfully having altered nothing is not a
+        # correction.
+        material_changes: list[str] = []
         notes_parts: list[str] = []
         for cid in dict.fromkeys(candidate_cids):
             cc = self.store.get_canonical_by_id(cid)
             if not cc:
                 continue
             res = self.repair.split_and_repair_cluster(cid)
-            if res.get("repaired"):
-                repaired_any = True
+            if res.get("repaired") and res.get("changed"):
+                split = res.get("split_canonicals_created") or []
+                material_changes.append("canonical_cluster_split")
                 notes_parts.append(
-                    f"Repaired contaminated canonical cluster {cid} ({cc['preferred_name']}); "
-                    f"created {len(res.get('new_canonicals', []))} separated concept(s)."
+                    f"Repaired contaminated canonical cluster {cid} ({cc['preferred_name']}): "
+                    f"created {len(split)} separated concept(s), "
+                    f"superseded {res.get('superseded_assignments', 0)} assignment(s), "
+                    f"added {res.get('negative_constraints_added', 0)} negative constraint(s), "
+                    f"invalidated {res.get('dependents_invalidated', 0)} dependent(s)."
                 )
             else:
-                # Check if lexical hub noise
+                # The split found nothing to separate. Fall through to the
+                # lexical-hub check, which is a different defect class.
                 noisy, reason = is_lexical_noise(
                     cc["preferred_name"],
                     degree=int(cc.get("supporting_papers_count", 0)),
                 )
-                if noisy:
+                if noisy and cc.get("lifecycle_state") != "under_review":
                     conn = self.store._connect()
                     try:
                         conn.execute(
@@ -340,13 +395,14 @@ class KnowledgeIntegrityAuditor:
                         conn.commit()
                     finally:
                         conn.close()
-                    repaired_any = True
+                    material_changes.append("hub_flagged_under_review")
                     notes_parts.append(
                         f"Flagged lexical hub {cid} ('{cc['preferred_name']}', {reason}) as under_review."
                     )
                 else:
                     notes_parts.append(
-                        f"Inspected {cid} ('{cc['preferred_name']}'): no incompatible acronym merge detected."
+                        f"Inspected {cid} ('{cc['preferred_name']}'): no incompatible acronym merge "
+                        "and no hub-noise signal; nothing changed."
                     )
 
         # Check mechanisms for noise or staleness
@@ -379,13 +435,13 @@ class KnowledgeIntegrityAuditor:
                     rationale=f"Triggered by anomaly report {report_id}: {reason or 'math_symbol_noise'}",
                     new_snapshot={"lifecycle_state": "rejected"},
                 )
-                repaired_any = True
+                material_changes.append("mechanism_rejected")
                 notes_parts.append(
                     f"Rejected noisy auto-mined mechanism {mid} ('{m['name']}')."
                 )
             elif m.get("lifecycle_state") == "stale":
                 self.repair.revalidate_stale_mechanisms(limit=5)
-                repaired_any = True
+                material_changes.append("mechanism_revalidated")
                 notes_parts.append(
                     f"Revalidated stale mechanism {mid} ('{m['name']}')."
                 )
@@ -394,15 +450,43 @@ class KnowledgeIntegrityAuditor:
                     f"Confirmed mechanism {mid} ('{m['name']}') exists; search specificity threshold active."
                 )
 
-        if repaired_any:
+        # ── Disposition ──────────────────────────────────────────────────────
+        #
+        # `corrected` is a claim that the reported defect no longer exists, so
+        # it requires a material change to an entity the report actually named.
+        # Two weaker conditions previously satisfied it and must not:
+        #   - a repair routine completing without altering anything;
+        #   - a change to an entity found by lexically searching the report
+        #     prose rather than named in it.
+        #
+        # Reports about Papers and the nodes hanging off them (Theorem,
+        # Concept, Algorithm) are outside this auditor's reach entirely; those
+        # stay `confirmed` until a subsystem that can act on them does.
+        defect_classes = (
+            "hub",
+            "false_positive",
+            "missing_conflict",
+            "provenance",
+            "fabricat",
+            "merge",
+            "other",
+        )
+        if material_changes:
             disp = "corrected"
-        elif any(
-            k in anomaly_type
-            for k in ("hub", "false_positive", "missing_conflict", "provenance")
-        ):
+        elif any(k in anomaly_type for k in defect_classes):
             disp = "confirmed"
+            notes_parts.append(
+                "No change was made, so the reported defect is treated as still open rather "
+                "than corrected."
+            )
         else:
             disp = "rejected"
+
+        if unresolved_ids:
+            notes_parts.append(
+                f"Reference(s) not resolvable to a canonical concept or mechanism and therefore "
+                f"not investigated: {', '.join(unresolved_ids)}."
+            )
 
         summary_notes = " ".join(notes_parts)[:950] or "Audit completed."
         self.store.update_anomaly_disposition(report_id, disp, summary_notes)

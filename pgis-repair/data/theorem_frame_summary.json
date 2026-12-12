@@ -1,0 +1,59 @@
+{
+  "captured_at": "2026-12-12T02:47:52.412700+00:00",
+  "seed": 20261211,
+  "frame_definition": "One row per :Theorem NODE (not per paper-theorem relationship). The two populations differ: node count vs relationship count below.",
+  "theorem_nodes": 54163,
+  "paper_theorem_relationships": 66009,
+  "frame_ratio_rels_per_node": 1.2187,
+  "orphan_theorems_no_paper": 0,
+  "multi_paper_attributed": 3939,
+  "max_papers_per_theorem": 425,
+  "theorem_nodes_lack_stable_id_property": true,
+  "theorem_id_note": ":Theorem nodes carry no id/uuid property; only name and statement (plus fx/fy layout coords). elementId() is used as the frame key, which is stable only while the node is not recreated. Any longitudinal audit needs a real theorem id.",
+  "statement_empty": 736,
+  "statement_possibly_truncated": 1590,
+  "source_availability_distribution": {
+    "SOURCE_UNAVAILABLE": 12378,
+    "EXTRACTED_SUMMARY_ONLY": 37126,
+    "ORIGINAL_PDF_AVAILABLE": 1113,
+    "SOURCE_LOCATOR_AVAILABLE": 520,
+    "VERIFIED_OCR_AVAILABLE": 3026
+  },
+  "relationship_type_distribution": {
+    "PROPOSES": 54163
+  },
+  "strata": {
+    "extracted_text_only": {
+      "population": 37126,
+      "share": 0.6854
+    },
+    "recoverable_locator_only": {
+      "population": 520,
+      "share": 0.0096
+    },
+    "source_permanently_unavailable": {
+      "population": 12378,
+      "share": 0.2285
+    },
+    "verifiable_local_source": {
+      "population": 4139,
+      "share": 0.0764
+    }
+  },
+  "sample": {
+    "requested_size": 100,
+    "actual_size": 100,
+    "allocation": {
+      "extracted_text_only": 64,
+      "recoverable_locator_only": 5,
+      "source_permanently_unavailable": 23,
+      "verifiable_local_source": 8
+    },
+    "allocation_note": "Proportional with a floor of 5 per stratum, so allocation is disproportionate. Population estimates MUST apply sampling_weight per record; an unweighted mean over this sample is not a population estimate.",
+    "determinism": "random.Random(20261211).sample over each stratum sorted by elementId; re-running on an unchanged graph reproduces the same sample.",
+    "a_priori_inaccessible": 23,
+    "pending_source_review": 77
+  },
+  "fabrication_rate_note": "No fabrication rate is computed. \u00a725 forbids deriving one from LLM heuristic classification, and the only verdict reachable without reading sources is 'inaccessible'. This artifact establishes who CAN be audited, with weights.",
+  "sample_sha256": "5b8ba621a212243240c67d7e61f745245dbad867a4aad0e79f02affc3757631e"
+}
