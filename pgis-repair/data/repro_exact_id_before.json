@@ -1,0 +1,195 @@
+[
+  {
+    "requested": "cc_3b75cb9520e3d5e8",
+    "found": true,
+    "entity_type": "concept",
+    "returned_canonical_ids": [
+      "cc_bcad601d8ccdabfb",
+      "cc_836de6cab5e5d68d",
+      "cc_51d20cb446afd003",
+      "cc_264e32759fac5c9d",
+      "cc_996e5dada2b8e90c"
+    ],
+    "returned_names": [
+      "CCMOR",
+      "CC0",
+      "Cyclomatic Complexity (CC)",
+      "Clip Context (CC)",
+      "Concept Clustering (CC)"
+    ],
+    "n_matches": 8,
+    "resolution_status": "resolved_canonical",
+    "exact_id_echoed_back": false,
+    "resolution_mode_declared": "<<ABSENT>>",
+    "fallback_used_declared": "<<ABSENT>>",
+    "status_declared": "<<ABSENT>>",
+    "expectation": "exact canonical concept \u2014 must return THIS id"
+  },
+  {
+    "requested": "cc_9332fa54fd678325",
+    "found": true,
+    "entity_type": "concept",
+    "returned_canonical_ids": [
+      "cc_bcad601d8ccdabfb",
+      "cc_836de6cab5e5d68d",
+      "cc_51d20cb446afd003",
+      "cc_264e32759fac5c9d",
+      "cc_996e5dada2b8e90c"
+    ],
+    "returned_names": [
+      "CCMOR",
+      "CC0",
+      "Cyclomatic Complexity (CC)",
+      "Clip Context (CC)",
+      "Concept Clustering (CC)"
+    ],
+    "n_matches": 8,
+    "resolution_status": "resolved_canonical",
+    "exact_id_echoed_back": false,
+    "resolution_mode_declared": "<<ABSENT>>",
+    "fallback_used_declared": "<<ABSENT>>",
+    "status_declared": "<<ABSENT>>",
+    "expectation": "exact canonical concept \u2014 must return THIS id"
+  },
+  {
+    "requested": "cc_0000000000000000",
+    "found": true,
+    "entity_type": "concept",
+    "returned_canonical_ids": [
+      "cc_bcad601d8ccdabfb",
+      "cc_836de6cab5e5d68d",
+      "cc_51d20cb446afd003",
+      "cc_264e32759fac5c9d",
+      "cc_996e5dada2b8e90c"
+    ],
+    "returned_names": [
+      "CCMOR",
+      "CC0",
+      "Cyclomatic Complexity (CC)",
+      "Clip Context (CC)",
+      "Concept Clustering (CC)"
+    ],
+    "n_matches": 8,
+    "resolution_status": "resolved_canonical",
+    "exact_id_echoed_back": false,
+    "resolution_mode_declared": "<<ABSENT>>",
+    "fallback_used_declared": "<<ABSENT>>",
+    "status_declared": "<<ABSENT>>",
+    "expectation": "well-formed but absent cc id \u2014 must be NOT_FOUND"
+  },
+  {
+    "requested": "clm_00ed14715fcf797b",
+    "found": true,
+    "entity_type": "concept",
+    "returned_canonical_ids": [
+      "cc_6c14c58a68a899c1",
+      "cc_76d785803bb6ed4c",
+      "cc_394d59b3005ef82d",
+      "cc_49d68acbe1be7b6f",
+      "cc_cfcefeb3775f5e5b"
+    ],
+    "returned_names": [
+      "Continuous LogMiner (CLM)",
+      "Context Language Model (CLM)",
+      "Character-level Language Model (CLM)",
+      "CLM vs MLM Paradigm",
+      "Conditional Marginal Likelihood (CL/CLML)"
+    ],
+    "n_matches": 8,
+    "resolution_status": "resolved_canonical",
+    "exact_id_echoed_back": false,
+    "resolution_mode_declared": "<<ABSENT>>",
+    "fallback_used_declared": "<<ABSENT>>",
+    "status_declared": "<<ABSENT>>",
+    "expectation": "exact scientific claim id \u2014 must resolve or NOT_FOUND"
+  },
+  {
+    "requested": "mech_mined_41cd957247d1dcec",
+    "found": true,
+    "entity_type": "formal_mechanism",
+    "mechanism_id": "mech_mined_41cd957247d1dcec",
+    "name": "Domain Gap",
+    "resolution_mode_declared": "<<ABSENT>>",
+    "fallback_used_declared": "<<ABSENT>>",
+    "status_declared": "<<ABSENT>>",
+    "expectation": "exact mechanism id \u2014 must resolve"
+  },
+  {
+    "requested": "subj:latent optimization",
+    "found": true,
+    "entity_type": "concept",
+    "returned_canonical_ids": [
+      "cc_b3337b7dbd45e3d6",
+      "cc_2b51eb66db131340",
+      "cc_cc8533fe96b3a81f",
+      "cc_f55731575c3880fc",
+      "cc_c2cec03d3888d5f8"
+    ],
+    "returned_names": [
+      "Personalized Optimization",
+      "Subject-Prior Optimization",
+      "Subject Skill",
+      "Latent Tensor Optimization",
+      "Multi-subject Personalization"
+    ],
+    "n_matches": 8,
+    "resolution_status": "resolved_canonical",
+    "exact_id_echoed_back": false,
+    "resolution_mode_declared": "<<ABSENT>>",
+    "fallback_used_declared": "<<ABSENT>>",
+    "status_declared": "<<ABSENT>>",
+    "expectation": "synthetic relationship target \u2014 must NOT masquerade as a concept"
+  },
+  {
+    "requested": "!!!not-an-id!!!",
+    "found": true,
+    "entity_type": "concept",
+    "returned_canonical_ids": [
+      "cc_1fc3285e0870acc4",
+      "cc_7e5d2aa690cf108e",
+      "cc_ef20db29b092b2ac",
+      "cc_b85c2c1908fba11d",
+      "cc_e26312aa70479c98"
+    ],
+    "returned_names": [
+      "Notice (N)",
+      "Memory Note (m_i)",
+      "Idea-Expression Dichotomy",
+      "Surrogate Identifier",
+      "Apophatic Method"
+    ],
+    "n_matches": 8,
+    "resolution_status": "resolved_canonical",
+    "exact_id_echoed_back": false,
+    "resolution_mode_declared": "<<ABSENT>>",
+    "fallback_used_declared": "<<ABSENT>>",
+    "status_declared": "<<ABSENT>>",
+    "expectation": "malformed identifier \u2014 must be INVALID_ARGUMENT/NOT_FOUND"
+  },
+  {
+    "requested": "spiking neural networks for energy efficiency",
+    "found": true,
+    "entity_type": "concept",
+    "returned_canonical_ids": [
+      "cc_9332fa54fd678325",
+      "cc_3b75cb9520e3d5e8",
+      "cc_14d3ed52bff5f599",
+      "cc_8a0c3582967431d2",
+      "cc_5bd9371963ed2429"
+    ],
+    "returned_names": [
+      "Spike Neural Network (SNN)",
+      "Spiking Neural Network (SNN)",
+      "Bio-inspired Neural Networks",
+      "Spiking Sparsity",
+      "Neuromorphic Chip"
+    ],
+    "n_matches": 8,
+    "resolution_status": "resolved_canonical",
+    "exact_id_echoed_back": false,
+    "resolution_mode_declared": "<<ABSENT>>",
+    "fallback_used_declared": "<<ABSENT>>",
+    "status_declared": "<<ABSENT>>",
+    "expectation": "natural-language query \u2014 discovery is fine"
+  }
+]

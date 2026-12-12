@@ -1,0 +1,101 @@
+[
+  {
+    "requested": "cc_3b75cb9520e3d5e8",
+    "found": true,
+    "entity_type": "canonical_concept",
+    "resolution_mode_declared": "exact_id",
+    "fallback_used_declared": false,
+    "status_declared": "ok",
+    "expectation": "exact canonical concept \u2014 must return THIS id"
+  },
+  {
+    "requested": "cc_9332fa54fd678325",
+    "found": true,
+    "entity_type": "canonical_concept",
+    "resolution_mode_declared": "exact_id",
+    "fallback_used_declared": false,
+    "status_declared": "ok",
+    "expectation": "exact canonical concept \u2014 must return THIS id"
+  },
+  {
+    "requested": "cc_0000000000000000",
+    "found": false,
+    "entity_type": "concept",
+    "returned_canonical_ids": [],
+    "returned_names": [],
+    "n_matches": 0,
+    "resolution_status": null,
+    "exact_id_echoed_back": false,
+    "note": "Identifier 'cc_0000000000000000' is well-formed for namespace 'canonical_concept' but no such record exists.",
+    "resolution_mode_declared": "exact_id",
+    "fallback_used_declared": false,
+    "status_declared": "NOT_FOUND",
+    "expectation": "well-formed but absent cc id \u2014 must be NOT_FOUND"
+  },
+  {
+    "requested": "clm_00ed14715fcf797b",
+    "found": true,
+    "entity_type": "scientific_claim",
+    "resolution_mode_declared": "exact_id",
+    "fallback_used_declared": false,
+    "status_declared": "ok",
+    "expectation": "exact scientific claim id \u2014 must resolve or NOT_FOUND"
+  },
+  {
+    "requested": "mech_mined_41cd957247d1dcec",
+    "found": true,
+    "entity_type": "formal_mechanism",
+    "mechanism_id": "mech_mined_41cd957247d1dcec",
+    "name": "Domain Gap",
+    "resolution_mode_declared": "exact_id",
+    "fallback_used_declared": false,
+    "status_declared": "ok",
+    "expectation": "exact mechanism id \u2014 must resolve"
+  },
+  {
+    "requested": "subj:latent optimization",
+    "found": false,
+    "entity_type": "synthetic_relationship_target",
+    "note": "Unresolvable by construction; the relationship's subject was never canonicalized.",
+    "resolution_mode_declared": "exact_id",
+    "fallback_used_declared": false,
+    "status_declared": "NOT_FOUND",
+    "expectation": "synthetic relationship target \u2014 must NOT masquerade as a concept"
+  },
+  {
+    "requested": "!!!not-an-id!!!",
+    "found": false,
+    "entity_type": "auto",
+    "note": "'!!!not-an-id!!!' is a single token containing characters that no PGIS identifier namespace permits, and is not a natural-language query",
+    "resolution_mode_declared": "exact_id",
+    "fallback_used_declared": false,
+    "status_declared": "INVALID_ARGUMENT",
+    "expectation": "malformed identifier \u2014 must be INVALID_ARGUMENT/NOT_FOUND"
+  },
+  {
+    "requested": "spiking neural networks for energy efficiency",
+    "found": true,
+    "entity_type": "concept",
+    "returned_canonical_ids": [
+      "cc_9332fa54fd678325",
+      "cc_3b75cb9520e3d5e8",
+      "cc_14d3ed52bff5f599",
+      "cc_8a0c3582967431d2",
+      "cc_5bd9371963ed2429"
+    ],
+    "returned_names": [
+      "Spike Neural Network (SNN)",
+      "Spiking Neural Network (SNN)",
+      "Bio-inspired Neural Networks",
+      "Spiking Sparsity",
+      "Neuromorphic Chip"
+    ],
+    "n_matches": 8,
+    "resolution_status": "resolved_canonical",
+    "exact_id_echoed_back": false,
+    "resolution_mode_declared": "discovery",
+    "fallback_used_declared": false,
+    "status_declared": "ok",
+    "expectation": "natural-language query \u2014 discovery is fine"
+  }
+]

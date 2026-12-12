@@ -6,16 +6,30 @@ import hashlib
 import json
 import logging
 import threading
+import uuid
 import time
 from typing import Any
 
 from paper_consolidator import FUNDAMENTALITY_RANKING_VERSION
+from pgis import __version__
 from paper_consolidator.provenance import decompose_provenance_dimensions
 from pgis.config import PGISConfig, SUPPORTED_TOKEN_BUDGETS
 from pgis.consolidation_reader import ConsolidationReader
 from pgis.context_builder import build_knowledge_packet
 from pgis.doc_store import DocStore, tokenize_query
 from pgis.graph_store import GraphStore
+from pgis.identity import (
+    IdentifierClass,
+    RESOLUTION_DISCOVERY,
+    RESOLUTION_EXACT_ID,
+    RESOLUTION_NONE,
+    ResolutionEnvelope,
+    STATUS_INVALID_ARGUMENT,
+    STATUS_NOT_FOUND,
+    STATUS_OK,
+    apply_envelope,
+    classify_identifier,
+)
 
 logger = logging.getLogger("pgis.retrieval")
 
@@ -151,6 +165,29 @@ class RetrievalService:
                 "watermark": watermark,
                 "continuous_ingestion_active": bool(
                     dstats.get("active_ingestion_locks")
+                ),
+                # Carried on every tool response so an agent can tell that the
+                # consolidation layer it is reading may be hours or days behind
+                # ingestion, without having to call a status endpoint.
+                "consolidation_worker_liveness": (
+                    (cstats.get("pipeline_health") or {}).get("worker_liveness", "unknown")
+                    if cstats.get("available")
+                    else "unavailable"
+                ),
+                "consolidation_pipeline_progressing": (
+                    (cstats.get("pipeline_health") or {}).get("pipeline_progressing", False)
+                    if cstats.get("available")
+                    else False
+                ),
+                "consolidation_queue_depth": (
+                    (cstats.get("pipeline_health") or {}).get("queue_depth")
+                    if cstats.get("available")
+                    else None
+                ),
+                "consolidation_warnings": (
+                    (cstats.get("pipeline_health") or {}).get("warnings", [])
+                    if cstats.get("available")
+                    else ["Consolidation layer unavailable."]
                 ),
             },
             "capabilities": capabilities,
@@ -1162,6 +1199,164 @@ class RetrievalService:
 
         return self._cached("find_compositions", {"g": goal, "l": limit}, _compute)
 
+    # ── Exact-identity dispatch (§7) ─────────────────────────────────────────
+
+    #: namespace name -> (table, id column) for namespaces resolved generically.
+    _EXACT_TABLE_DISPATCH: dict[str, tuple[str, str]] = {
+        "concept_sense": ("concept_senses", "sense_id"),
+        "scientific_relationship": ("scientific_relationships", "rel_id"),
+        "math_expression": ("math_expressions", "expr_id"),
+        "anomaly_report": ("anomaly_reports", "report_id"),
+        "revision": ("revision_history", "revision_id"),
+        "scientific_primitive": ("scientific_primitives", "primitive_id"),
+    }
+
+    def _resolve_exact_identity(
+        self, idc: IdentifierClass, snap: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Resolve an identifier-shaped input by primary key, or return None.
+
+        Returns None on a miss — never a ranked guess. Keys prefixed with `_`
+        are consumed by the caller and stripped from the response payload.
+        """
+        ident = idc.raw
+        ns = idc.namespace_name
+
+        if ns == "paper_hash":
+            prov = self.consolidation.get_provenance_record(ident)
+            ckpt = self.consolidation.get_checkpoint(ident)
+            sql_row = self.docs.resolve_paper_record(ident)
+            if not (prov or ckpt or sql_row):
+                return None
+            parsed_sql = self.docs._parse_paper_row(sql_row) if sql_row else None
+            pdims = decompose_provenance_dimensions(
+                prov,
+                checkpoint=ckpt,
+                source_kind=(
+                    "neo4j_and_sqlite"
+                    if parsed_sql
+                    else (
+                        "neo4j_only"
+                        if prov and prov.get("verification_status") == "neo4j_only"
+                        else ""
+                    )
+                ),
+            )
+            warnings: list[str] = []
+            if not parsed_sql:
+                warnings.append(
+                    "No row for this paper_hash in papers.db; provenance is derived from the "
+                    "consolidation layer alone and the original document may be unavailable."
+                )
+            if not ckpt:
+                warnings.append(
+                    "This paper has no consolidation checkpoint: it has not been consolidated "
+                    "into the canonical layer."
+                )
+            return {
+                "entity_type": "paper",
+                "paper_hash": ident,
+                "resolved_identifier": ident,
+                "evidence_status": "source_row_present" if parsed_sql else "source_row_absent",
+                "provenance_dimensions": pdims,
+                "provenance_record": prov,
+                "consolidation_checkpoint": ckpt,
+                "sqlite_metadata": (
+                    {
+                        "paper_name": parsed_sql["paper_name"],
+                        "title": parsed_sql.get("title"),
+                        "arxiv_id": parsed_sql.get("arxiv_id"),
+                        "doi": parsed_sql.get("doi"),
+                        "model_used": parsed_sql.get("model_used"),
+                        "processed_at": parsed_sql.get("processed_at"),
+                        "ingestion_status": parsed_sql.get("ingestion_status"),
+                        "sections_completed": parsed_sql.get("sections_completed"),
+                    }
+                    if parsed_sql
+                    else None
+                ),
+                "_warnings": warnings,
+            }
+
+        if ns == "formal_mechanism":
+            mech = self.consolidation.get_mechanism(ident)
+            # get_mechanism accepts a name as well as an id; require an id match
+            # so a near-miss id cannot resolve to a same-named mechanism.
+            if not mech or mech.get("mechanism_id") != ident:
+                return None
+            return {
+                "entity_type": "formal_mechanism",
+                "mechanism_id": mech["mechanism_id"],
+                "resolved_identifier": mech["mechanism_id"],
+                "evidence_status": str(mech.get("verification_status") or ""),
+                "name": mech["name"],
+                "verification_status": mech["verification_status"],
+                "version": mech["version"],
+                "source_entities": mech["source_entities"],
+                "source_passages": mech["source_passages"],
+                "relationships": mech.get("relationships", []),
+            }
+
+        if ns == "canonical_concept":
+            cc = self.consolidation.get_canonical_by_id(ident)
+            if not cc:
+                return None
+            warnings = []
+            if cc.get("lifecycle_state") in ("superseded", "rejected", "stale"):
+                warnings.append(
+                    f"This canonical concept is in lifecycle_state "
+                    f"'{cc.get('lifecycle_state')}' and should not be treated as current."
+                )
+            if cc.get("lifecycle_state") == "provisional":
+                warnings.append(
+                    "This canonical concept is provisional: its identity has not been "
+                    "confirmed against competing senses or near-duplicate records."
+                )
+            return {
+                "entity_type": "canonical_concept",
+                "canonical_id": cc["canonical_id"],
+                "resolved_identifier": cc["canonical_id"],
+                "evidence_status": str(cc.get("verification_status") or ""),
+                "canonical_concept": cc,
+                "source_assignments": self.consolidation.get_assignments_for_source(
+                    cc.get("preferred_name") or ""
+                ),
+                "_warnings": warnings,
+            }
+
+        if ns == "scientific_claim":
+            claim = self.consolidation.get_claim_by_id(ident)
+            if not claim:
+                return None
+            warnings = []
+            if not (claim.get("source_passage") or "").strip():
+                warnings.append(
+                    "This claim carries no stored source passage; its wording has not been "
+                    "attested against the original document."
+                )
+            return {
+                "entity_type": "scientific_claim",
+                "claim_id": claim["claim_id"],
+                "resolved_identifier": claim["claim_id"],
+                "evidence_status": str(claim.get("verification_status") or ""),
+                "claim": claim,
+                "_warnings": warnings,
+            }
+
+        target = self._EXACT_TABLE_DISPATCH.get(ns)
+        if target:
+            row = self.consolidation.get_row_by_id(target[0], target[1], ident)
+            if not row:
+                return None
+            return {
+                "entity_type": ns,
+                "resolved_identifier": ident,
+                "evidence_status": str(row.get("verification_status") or ""),
+                ns: row,
+            }
+
+        return None
+
     # ── Tool 14: get_provenance ──────────────────────────────────────────────
 
     def get_provenance(
@@ -1171,6 +1366,120 @@ class RetrievalService:
             snap = self.get_status_snapshot()
             ident = (identifier or "").strip()
             et = (entity_type or "auto").lower()
+
+            # ── Exact-identity gate (§7) ─────────────────────────────────────
+            # Anything identifier-shaped is resolved by primary key or fails.
+            # It must never reach the lexical resolver in step 3.
+            idc = classify_identifier(ident)
+            env = ResolutionEnvelope(
+                tool_name="get_provenance",
+                server_version=__version__,
+                requested_identifier=ident,
+                data_watermark=str(
+                    (snap.get("freshness") or {}).get("consolidation_watermark", "")
+                ),
+            )
+
+            if not ident:
+                env.status = STATUS_INVALID_ARGUMENT
+                env.resolution_mode = RESOLUTION_NONE
+                return apply_envelope(
+                    {
+                        "identifier": ident,
+                        "entity_type": et,
+                        "note": "An identifier or query string is required.",
+                        "freshness": snap["freshness"],
+                    },
+                    env,
+                )
+
+            if idc.identifier_shaped:
+                env.resolution_mode = RESOLUTION_EXACT_ID
+                env.identifier_namespace = idc.namespace_name
+
+                if idc.malformed_reason:
+                    env.status = STATUS_INVALID_ARGUMENT
+                    env.warn(idc.malformed_reason)
+                    env.limit(
+                        "No lexical or semantic fallback was attempted: the input is "
+                        "identifier-shaped, so a discovery result could not be distinguished "
+                        "from an exact match."
+                    )
+                    return apply_envelope(
+                        {
+                            "identifier": ident,
+                            "entity_type": et,
+                            "note": idc.malformed_reason,
+                            "freshness": snap["freshness"],
+                        },
+                        env,
+                    )
+
+                if idc.unresolvable_by_construction:
+                    env.status = STATUS_NOT_FOUND
+                    env.warn(
+                        f"'{ident}' is a synthesized relationship target produced by claim "
+                        "consolidation, not a stored entity. No CanonicalConcept bears this id."
+                    )
+                    env.limit(
+                        "Relationship rows whose target_id begins with 'subj:' name a normalized "
+                        "claim subject that was never bound to a canonical entity. See "
+                        "pgis-repair/MCP-CONTRACT.md D3."
+                    )
+                    return apply_envelope(
+                        {
+                            "identifier": ident,
+                            "entity_type": "synthetic_relationship_target",
+                            "note": "Unresolvable by construction; the relationship's subject was never canonicalized.",
+                            "freshness": snap["freshness"],
+                        },
+                        env,
+                    )
+
+                exact = self._resolve_exact_identity(idc, snap)
+                if exact is not None:
+                    env.status = STATUS_OK
+                    env.resolved_identifier = str(
+                        exact.get("resolved_identifier") or ident
+                    )
+                    env.evidence_status = str(exact.get("evidence_status") or "")
+                    for w in exact.get("_warnings", ()):
+                        env.warn(w)
+                    payload = {
+                        k: v for k, v in exact.items() if not k.startswith("_")
+                    }
+                    payload.pop("resolved_identifier", None)
+                    payload.pop("evidence_status", None)
+                    payload["freshness"] = snap["freshness"]
+                    return apply_envelope(payload, env)
+
+                env.status = STATUS_NOT_FOUND
+                env.warn(
+                    f"No {idc.namespace_name or 'entity'} exists with identifier '{ident}'."
+                )
+                env.limit(
+                    "Exact-identifier resolution does not fall back to lexical or semantic "
+                    "search. To search by name or topic, pass a natural-language query instead."
+                )
+                return apply_envelope(
+                    {
+                        "identifier": ident,
+                        "entity_type": idc.entity_type or et,
+                        "note": (
+                            f"Identifier '{ident}' is well-formed for namespace "
+                            f"'{idc.namespace_name}' but no such record exists."
+                        ),
+                        "freshness": snap["freshness"],
+                    },
+                    env,
+                )
+
+            # ── Discovery mode: free-text input only ─────────────────────────
+            env.resolution_mode = RESOLUTION_DISCOVERY
+            env.limit(
+                "Resolved by name/topic search, not by identifier. Returned entities are ranked "
+                "candidates and are not an exact-identity match."
+            )
 
             # 1. Try paper provenance (provenance_records + SQLite + checkpoint)
             if et in ("auto", "paper"):
@@ -1199,7 +1508,8 @@ class RetrievalService:
                             else ("neo4j_only" if prov and prov.get("verification_status") == "neo4j_only" else "")
                         ),
                     )
-                    return {
+                    env.resolved_identifier = ph
+                    return apply_envelope({
                         "found": True,
                         "entity_type": "paper",
                         "paper_hash": ph,
@@ -1223,13 +1533,14 @@ class RetrievalService:
                             else None
                         ),
                         "freshness": snap["freshness"],
-                    }
+                    }, env)
 
             # 2. Try FormalMechanism provenance
             if et in ("auto", "mechanism"):
                 mech = self.consolidation.get_mechanism(ident)
                 if mech:
-                    return {
+                    env.resolved_identifier = mech["mechanism_id"]
+                    return apply_envelope({
                         "found": True,
                         "entity_type": "formal_mechanism",
                         "mechanism_id": mech["mechanism_id"],
@@ -1240,33 +1551,56 @@ class RetrievalService:
                         "source_passages": mech["source_passages"],
                         "relationships": mech.get("relationships", []),
                         "freshness": snap["freshness"],
-                    }
+                    }, env)
 
-            # 3. Try CanonicalConcept / paper-local Concept provenance
+            # 3. Discovery mode — only for input that is NOT identifier-shaped.
+            #    Handing an identifier to the lexical resolver makes `cc_...`
+            #    match the acronym "CC" and return confident nonsense, so
+            #    identifier-shaped input never reaches this branch.
             if et in ("auto", "concept"):
                 resolved = self.consolidation.resolve_concept(ident)
                 asgns = self.consolidation.get_assignments_for_source(ident)
                 if resolved.get("canonical_matches") or asgns or resolved.get("senses"):
-                    return {
+                    matches = resolved.get("canonical_matches") or []
+                    if len(matches) > 1:
+                        # A ranked candidate list is the normal shape of a
+                        # discovery answer, so status stays OK; the warning
+                        # states plainly that no single entity was identified.
+                        env.warn(
+                            f"{len(matches)} canonical concepts match this query; the top-ranked "
+                            "candidate is not an exact-identity resolution."
+                        )
+                    if matches:
+                        env.resolved_identifier = str(
+                            matches[0].get("canonical_id") or ""
+                        )
+                    return apply_envelope({
                         "found": True,
                         "entity_type": "concept",
                         "query": ident,
                         "resolution": resolved,
                         "source_assignments": asgns,
                         "freshness": snap["freshness"],
-                    }
+                    }, env)
 
-            return {
-                "found": False,
+            env.status = STATUS_NOT_FOUND
+            return apply_envelope({
                 "identifier": ident,
                 "entity_type": et,
                 "note": "No provenance record found for this identifier in SQLite or the consolidation layer.",
                 "freshness": snap["freshness"],
-            }
+            }, env)
 
-        return self._cached(
+        res, cache_hit = self._cached(
             "get_provenance", {"i": identifier, "t": entity_type}, _compute
         )
+        if cache_hit and isinstance(res, dict) and "request_id" in res:
+            # A cached payload still carries the request_id of the call that
+            # populated it, which would make two distinct requests look like one
+            # in an agent's audit trail. Re-stamp per call.
+            res = dict(res)
+            res["request_id"] = uuid.uuid4().hex[:16]
+        return res, cache_hit
 
     # ── Tool 15: report_anomaly (Controlled Untrusted Audit Lead Intake) ─────
 
