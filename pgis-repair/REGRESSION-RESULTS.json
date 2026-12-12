@@ -1,0 +1,121 @@
+{
+  "collected_at": "2026-12-12T03:01:13.889880+00:00",
+  "baseline_summary": "109 passed, 6 xfailed, 1 warning in 8.68s",
+  "baseline_note": "Baseline captured before any change: 109 passed, 6 xfailed.",
+  "current_totals": {
+    "passed": 187,
+    "xfailed": 6
+  },
+  "all_green": true,
+  "per_file": {
+    "test_anomaly_lifecycle.py": {
+      "exit_code": 0,
+      "summary": "10 passed in 0.52s",
+      "counts": {
+        "passed": 10
+      }
+    },
+    "test_conflict_verification_disclosure.py": {
+      "exit_code": 0,
+      "summary": "7 passed in 0.66s",
+      "counts": {
+        "passed": 7
+      }
+    },
+    "test_consolidation_upgrade.py": {
+      "exit_code": 0,
+      "summary": "20 passed, 1 warning in 7.14s",
+      "counts": {
+        "passed": 20
+      }
+    },
+    "test_diagram_parser.py": {
+      "exit_code": 0,
+      "summary": "17 passed in 0.15s",
+      "counts": {
+        "passed": 17
+      }
+    },
+    "test_epistemic_guard.py": {
+      "exit_code": 0,
+      "summary": "15 passed in 0.03s",
+      "counts": {
+        "passed": 15
+      }
+    },
+    "test_exact_identity_resolution.py": {
+      "exit_code": 0,
+      "summary": "36 passed in 0.94s",
+      "counts": {
+        "passed": 36
+      }
+    },
+    "test_importer_parsers.py": {
+      "exit_code": 0,
+      "summary": "24 passed, 6 xfailed in 0.08s",
+      "counts": {
+        "passed": 24,
+        "xfailed": 6
+      }
+    },
+    "test_ocr_fallback.py": {
+      "exit_code": 0,
+      "summary": "7 passed in 0.55s",
+      "counts": {
+        "passed": 7
+      }
+    },
+    "test_paper_store.py": {
+      "exit_code": 0,
+      "summary": "24 passed in 0.18s",
+      "counts": {
+        "passed": 24
+      }
+    },
+    "test_pgis_security_hardening.py": {
+      "exit_code": 0,
+      "summary": "6 passed, 1 warning in 0.93s",
+      "counts": {
+        "passed": 6
+      }
+    },
+    "test_pipeline_health.py": {
+      "exit_code": 0,
+      "summary": "10 passed in 0.06s",
+      "counts": {
+        "passed": 10
+      }
+    },
+    "test_smrtevict_helpers.py": {
+      "exit_code": 0,
+      "summary": "11 passed in 0.15s",
+      "counts": {
+        "passed": 11
+      }
+    }
+  },
+  "new_suites_added_by_this_work": [
+    "tests/test_exact_identity_resolution.py",
+    "tests/test_pipeline_health.py",
+    "tests/test_anomaly_lifecycle.py",
+    "tests/test_epistemic_guard.py",
+    "tests/test_conflict_verification_disclosure.py"
+  ],
+  "git": {
+    "branch": "fix/pgis-repair-phase1",
+    "head": "7b43a96d0b8a70bac7bf2d0de4b7cca97dfdde5e",
+    "commits_on_branch": [
+      "7b43a96 feat(pgis): disclose that empirical conflict adjudication is unimplemented",
+      "8ac45ad feat(pgis): default-deny epistemic annotation on extracted propositions",
+      "aef56ec fix(consolidator): stop auto-closing genuine defect reports as corrected",
+      "bf770b8 fix(pgis): exact-identifier resolution, pipeline liveness, consolidator supervision"
+    ],
+    "unstaged_preserved": [
+      "M paper_proc_smrtevict.py",
+      " M tests/test_smrtevict_helpers.py",
+      "?? pgis-repair/BENCHMARK-RESULTS.json",
+      "?? pgis-repair/benchmark.py",
+      "?? pgis-repair/collect_results.py"
+    ]
+  }
+}

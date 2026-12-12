@@ -1,0 +1,130 @@
+{
+  "measured_at": "2026-12-11T21:00:19-0600",
+  "note": "In-process against the live production stores while ingestion and consolidation were running, so absolute numbers include real contention. Cold vs warm separated because the TTL cache is keyed on a freshness watermark that advances with ingestion.",
+  "repeats_per_case": 5,
+  "startup_seconds": 0.601,
+  "rss_mb_after_startup": 177.4,
+  "rss_mb_peak": 182.6,
+  "cases": [
+    {
+      "case": "get_provenance exact canonical id",
+      "tool": "get_provenance",
+      "repeats": 5,
+      "cold_ms": 1.65,
+      "warm_median_ms": 0.01,
+      "min_ms": 0.01,
+      "max_ms": 1.65,
+      "cache_hits_after_first": 4
+    },
+    {
+      "case": "get_provenance absent id (NOT_FOUND)",
+      "tool": "get_provenance",
+      "repeats": 5,
+      "cold_ms": 0.72,
+      "warm_median_ms": 0.01,
+      "min_ms": 0.01,
+      "max_ms": 0.72,
+      "cache_hits_after_first": 4
+    },
+    {
+      "case": "get_provenance malformed id",
+      "tool": "get_provenance",
+      "repeats": 5,
+      "cold_ms": 0.12,
+      "warm_median_ms": 0.01,
+      "min_ms": 0.01,
+      "max_ms": 0.12,
+      "cache_hits_after_first": 4
+    },
+    {
+      "case": "get_provenance exact paper hash",
+      "tool": "get_provenance",
+      "repeats": 5,
+      "cold_ms": 94.48,
+      "warm_median_ms": 0.01,
+      "min_ms": 0.01,
+      "max_ms": 94.48,
+      "cache_hits_after_first": 4
+    },
+    {
+      "case": "get_provenance discovery query",
+      "tool": "get_provenance",
+      "repeats": 5,
+      "cold_ms": 111.64,
+      "warm_median_ms": 0.01,
+      "min_ms": 0.01,
+      "max_ms": 111.64,
+      "cache_hits_after_first": 4
+    },
+    {
+      "case": "find_evidence (epistemic annotated)",
+      "tool": "find_evidence",
+      "repeats": 5,
+      "cold_ms": 538.1,
+      "warm_median_ms": 0.01,
+      "min_ms": 0.01,
+      "max_ms": 538.1,
+      "cache_hits_after_first": 4
+    },
+    {
+      "case": "find_evidence (conflated theorem)",
+      "tool": "find_evidence",
+      "repeats": 5,
+      "cold_ms": 531.85,
+      "warm_median_ms": 0.01,
+      "min_ms": 0.01,
+      "max_ms": 531.85,
+      "cache_hits_after_first": 4
+    },
+    {
+      "case": "search_concepts",
+      "tool": "search_concepts",
+      "repeats": 5,
+      "cold_ms": 50.28,
+      "warm_median_ms": 0.01,
+      "min_ms": 0.01,
+      "max_ms": 50.28,
+      "cache_hits_after_first": 4
+    },
+    {
+      "case": "expand_concept",
+      "tool": "expand_concept",
+      "repeats": 5,
+      "cold_ms": 34.11,
+      "warm_median_ms": 0.01,
+      "min_ms": 0.01,
+      "max_ms": 34.11,
+      "cache_hits_after_first": 4
+    },
+    {
+      "case": "find_counterevidence (disclosure)",
+      "tool": "find_counterevidence",
+      "repeats": 5,
+      "cold_ms": 782.66,
+      "warm_median_ms": 0.01,
+      "min_ms": 0.01,
+      "max_ms": 782.66,
+      "cache_hits_after_first": 4
+    },
+    {
+      "case": "build_context",
+      "tool": "build_context",
+      "repeats": 5,
+      "cold_ms": 1055.56,
+      "warm_median_ms": 0.01,
+      "min_ms": 0.01,
+      "max_ms": 1055.56,
+      "cache_hits_after_first": 4
+    },
+    {
+      "case": "search_papers",
+      "tool": "search_papers",
+      "repeats": 5,
+      "cold_ms": 439.07,
+      "warm_median_ms": 0.01,
+      "min_ms": 0.01,
+      "max_ms": 439.07,
+      "cache_hits_after_first": 4
+    }
+  ]
+}

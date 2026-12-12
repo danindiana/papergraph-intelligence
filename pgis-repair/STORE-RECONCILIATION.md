@@ -1,7 +1,7 @@
 # Neo4j ↔ SQLite Population Reconciliation — §6
 
 Driver: `reconcile_stores.py`. Outputs: `data/reconciliation_summary.json`,
-`data/reconciliation_manifest.jsonl` (43,581 rows, one per stable identity with
+`data/reconciliation_manifest.jsonl.gz` (43,581 rows, gzipped, one per stable identity with
 an explicit disposition). Strictly read-only throughout.
 
 ## R0. The join key (CONFIRMED)
@@ -163,7 +163,7 @@ Three consequences:
 
 ## R4. Reconciliation manifest
 
-`data/reconciliation_manifest.jsonl` — one JSON object per distinct
+`data/reconciliation_manifest.jsonl.gz` — one JSON object per distinct
 `paper_hash`, 43,581 rows:
 
 ```json

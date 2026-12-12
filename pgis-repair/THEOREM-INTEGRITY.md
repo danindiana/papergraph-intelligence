@@ -1,7 +1,7 @@
 # Theorem Integrity — §10, §25
 
 Artifacts: `theorem_audit.py` → `data/theorem_frame_summary.json`,
-`data/theorem_frame.jsonl` (54,163 rows), `data/theorem_sample.jsonl`
+`data/theorem_frame.jsonl.gz` (54,163 rows, gzipped), `data/theorem_sample.jsonl`
 (100 rows, sha256 `5b8ba621a212243240c67d7e61f745245dbad867a4aad0e79f02affc3757631e`),
 `data/theorem_name_collisions.json`.
 
