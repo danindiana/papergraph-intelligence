@@ -79,10 +79,12 @@ No tool was removed or renamed; the manifest remains 15 tools.
 
 ## Not done, deliberately
 
-- **The Neo4j password was not rotated.** It is the repository default,
-  published on GitHub, with Bolt open to the LAN — the single highest-priority
-  item. Rotation breaks five services simultaneously and needs coordinated
-  authorization. Procedure in `SECURITY-AUDIT.md`.
+- **The default-credential issue was not remediated.**
+  `paper_consolidator/config.py:15` still defines a published
+  `DEFAULT_NEO4J_PASSWORD` fallback, mirrored across twelve other tracked
+  locations — the single highest-priority item. Removing it touches five
+  services at once and needs coordinated authorization. Procedure in
+  `SECURITY-AUDIT.md` S1.
 - **No graph migration was executed.** Duplicate `:Paper` nodes (945 groups),
   theorem name conflation (≥11,784 wrong attributions) and the missing theorem
   identifier are diagnosed and sequenced in `MIGRATION-PLAN.md`, not applied.

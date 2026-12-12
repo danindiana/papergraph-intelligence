@@ -59,6 +59,6 @@
     "duplicate_paper_nodes": "945 duplicate :Paper hash groups; no Neo4j constraints exist at all",
     "canonical_duplicate_keys": "1,042 groups, all size 2, 100% from the sense-disambiguation code path (a feature, not corruption)",
     "empirical_conflict_verification": "unimplemented; 'verified' is defined as human_reviewed",
-    "credential_exposure": "live Neo4j password equals the repository default; Bolt 7687 open to the LAN"
+    "credential_exposure": "paper_consolidator/config.py:15 defines a published DEFAULT_NEO4J_PASSWORD fallback, mirrored in 12 other tracked locations; rotation is mandatory -- see SECURITY-AUDIT.md S1"
   }
 }

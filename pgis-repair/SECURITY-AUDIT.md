@@ -4,13 +4,16 @@ Per §31's instruction not to expose secrets in reports, this document names
 **file:line locations** rather than restating credential values. The values are
 already in the repository at those locations, which is itself the finding.
 
-## S1. The live Neo4j password is the repository default (CONFIRMED — critical)
+## S1. A hardcoded default Neo4j credential ships in the repository (CONFIRMED — critical)
 
-**The password protecting the deployed graph is the literal default committed to
-the repository**, verified by comparing `~/.config/paper_processor/pgis.env`
-against the constant at `paper_consolidator/config.py:15`. They are equal.
+`paper_consolidator/config.py:15` defines a `DEFAULT_NEO4J_PASSWORD` constant
+and uses it as the fallback when `NEO4J_PASSWORD` is unset
+(`config.py:58`, `:124`). **Any deployment that has not explicitly set
+`NEO4J_PASSWORD` is therefore running on a credential published in a public
+repository.** Operators should treat rotation as mandatory rather than
+optional, and verify their own deployment using the checks below.
 
-That constant appears in at least thirteen tracked locations:
+The constant appears in at least thirteen tracked locations:
 
 | File | Line | Form |
 |---|---|---|
@@ -26,25 +29,29 @@ That constant appears in at least thirteen tracked locations:
 
 ### Why this is critical rather than untidy
 
-Three facts compose:
+Three properties compose into a real exposure:
 
-1. The password is a **published constant**. `origin` is
-   `https://github.com/danindiana/paper-graph.git` and `pgis` is
-   `https://github.com/danindiana/papergraph-intelligence.git`.
-2. **Bolt 7687 is open to the entire LAN.** Verified live:
-   ```
-   Chain DOCKER-USER
-   ACCEPT  tcp  192.168.1.0/24  0.0.0.0/0  tcp dpt:7687
-   DROP    tcp  0.0.0.0/0       0.0.0.0/0  tcp dpt:7687
-   ```
-3. Neo4j Bolt authentication grants **read-write** access. There is no
-   separate read-only credential (S2).
+1. The password is a **published constant**, readable by anyone.
+2. **Bolt is commonly reachable beyond loopback.** `docker-compose` files in
+   this repository publish 7687. Critically, a bridge-mode Docker port is
+   DNAT'd through the `FORWARD` chain, which a host firewall's INPUT rules
+   never see — such ports are governed only by explicit `DOCKER-USER` iptables
+   rules, with no default-deny fallback. **A deployment that assumes ufw/
+   firewalld is protecting Bolt is probably wrong.**
+3. Neo4j Bolt authentication grants **read-write** access. There is no separate
+   read-only credential (S2).
 
-Any host on `192.168.1.0/24` can therefore obtain full read-write control of the
-44,549-paper knowledge graph using a credential anyone can read on GitHub. The
-same credential also covers the sibling graphs on 7688 and 17687 if they share
-it. This is not a hypothetical: the December 11 audit itself authenticated this
-way, which is how the weakness surfaced.
+Together: anyone who can reach the Bolt port can obtain full read-write control
+of the knowledge graph using a credential published on GitHub. This is not
+hypothetical — the December 11 audit authenticated exactly this way, which is
+how the weakness surfaced.
+
+Operators should check their own exposure directly:
+
+```bash
+sudo iptables -L DOCKER-USER -n | grep -E '7687|7688|17687'
+grep -r NEO4J_PASSWORD ~/.config/paper_processor/   # is it set at all?
+```
 
 ### Remediation was applied inconsistently
 
@@ -60,7 +67,8 @@ hardening stopped at the package boundary. `paper_consolidator` and every
 `neo4j_viz` entry point still carry the default, and the test suite does not
 assert the same property for them. `configs/pgis.env.example:6` and
 `configs/pgis.service:10` both warn operators never to leave the default in
-place — advice the deployment did not follow.
+place, but nothing enforces it outside the `pgis` package — so the warning is
+easy to miss and impossible to detect automatically.
 
 ### Remediation — requires operator authorization, NOT applied
 
@@ -125,10 +133,10 @@ Recommended, in preference order:
 
 1. Fix S1. A rotated secret held only in a 0600 file removes the published-
    credential problem regardless of edition.
-2. Narrow the `DOCKER-USER` ACCEPT for 7687 from `192.168.1.0/24` to the
-   specific hosts that need Bolt. PGIS, the consolidator and both dashboards all
-   run on worlock and reach Neo4j over loopback, so the LAN rule may serve
-   nothing currently in use — worth confirming before narrowing.
+2. Narrow any `DOCKER-USER` ACCEPT rule for the Bolt ports to the specific hosts
+   that need them. In a single-host deployment PGIS, the consolidator and both
+   dashboards all reach Neo4j over loopback, so a subnet-wide rule may serve
+   nothing in use — worth confirming before narrowing.
 3. Route all external audit traffic through PGIS's authenticated endpoints
    rather than Bolt, and document that as the supported path.
 4. Treat Enterprise Edition (for a real read-only role) as the only way to get

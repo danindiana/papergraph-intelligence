@@ -5,19 +5,21 @@ so the next pass does not have to rediscover it.
 
 ## L1. Open and dangerous
 
-### L1.1 The live Neo4j password is the repository default (BLOCKED on authorization)
+### L1.1 A published default Neo4j credential remains in the code (BLOCKED on authorization)
 
-`SECURITY-AUDIT.md` S1. The credential protecting the 44,549-paper graph is the
-constant committed at `paper_consolidator/config.py:15` and published in two
-public GitHub repositories, and Bolt 7687 accepts the whole LAN
-(`192.168.1.0/24`) with read-write access. Neo4j **Community** edition offers no
-role separation, so there is no read-only identity to fall back on.
+`SECURITY-AUDIT.md` S1. `paper_consolidator/config.py:15` defines a
+`DEFAULT_NEO4J_PASSWORD` constant used as the fallback whenever
+`NEO4J_PASSWORD` is unset, mirrored across twelve other tracked locations —
+three of them module-level literals with no env override at all. Neo4j
+**Community** edition offers no role separation, so a deployment on this
+credential has no read-only identity to fall back on and Bolt authentication
+grants full read-write access.
 
-Not rotated here because rotation simultaneously breaks `pgis.service`,
-`paper-consolidator.service`, `cosmos-dashboard.service`,
-`webgl-dashboard.service` and the `neo4j_viz` scripts, three of which hold the
-password as a module-level literal. The full seven-step procedure is in
-`SECURITY-AUDIT.md`. **This is the highest-priority outstanding item.**
+Not remediated here because removing the fallback and rotating simultaneously
+affects `pgis.service`, `paper-consolidator.service`, `cosmos-dashboard.service`,
+`webgl-dashboard.service` and the `neo4j_viz` scripts. The full seven-step
+procedure is in `SECURITY-AUDIT.md` S1. **This is the highest-priority
+outstanding item.**
 
 ### L1.2 Four unsupported theorem nodes remain in the graph
 

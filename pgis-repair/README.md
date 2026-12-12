@@ -62,5 +62,6 @@ Machine-readable: `REGRESSION-RESULTS.json`, `BENCHMARK-RESULTS.json`,
 6. **The 1,042 duplicate canonical keys are a feature, not corruption** — all
    size 2, all from the sense-disambiguation path. Merging them would destroy
    the disambiguation layer.
-7. **The live Neo4j password is the repository default**, published on GitHub,
-   with Bolt open to the LAN. Not rotated — needs coordinated authorization.
+7. **A hardcoded default Neo4j credential ships in the repo** and is the
+   fallback whenever `NEO4J_PASSWORD` is unset. Rotation is mandatory, not
+   optional; see `SECURITY-AUDIT.md` S1.
