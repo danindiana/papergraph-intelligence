@@ -26,7 +26,7 @@ import json
 import os
 from typing import Any
 
-from neo4j import GraphDatabase, READ_ACCESS
+from neo4j import READ_ACCESS, GraphDatabase
 
 NEO4J_URI = os.environ.get("NEO4J_URI", "bolt://localhost:7687")
 NEO4J_USER = os.environ.get("NEO4J_USER", "neo4j")

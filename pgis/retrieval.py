@@ -11,7 +11,7 @@ from typing import Any
 
 from paper_consolidator import FUNDAMENTALITY_RANKING_VERSION
 from paper_consolidator.provenance import decompose_provenance_dimensions
-from pgis.config import PGISConfig, SUPPORTED_TOKEN_BUDGETS
+from pgis.config import SUPPORTED_TOKEN_BUDGETS, PGISConfig
 from pgis.consolidation_reader import ConsolidationReader
 from pgis.context_builder import build_knowledge_packet
 from pgis.doc_store import DocStore, tokenize_query
@@ -732,8 +732,10 @@ class RetrievalService:
                             "text": ltxt,
                         }
                     )
-            conflict_detail = self.consolidation.get_counterevidence_relationships_detailed(
-                claim_or_topic, limit=limit, forensic_mode=forensic_mode
+            conflict_detail = (
+                self.consolidation.get_counterevidence_relationships_detailed(
+                    claim_or_topic, limit=limit, forensic_mode=forensic_mode
+                )
             )
             direct_conflicts = conflict_detail["direct_conflicts"]
             loosely_related = conflict_detail["loosely_related"]
@@ -757,7 +759,9 @@ class RetrievalService:
                 ),
                 "conflict_layer_status": {
                     "structured_claims_indexed": claims_cov.get("total_claims", 0),
-                    "conflict_candidates_indexed": claims_cov.get("conflict_candidates", 0),
+                    "conflict_candidates_indexed": claims_cov.get(
+                        "conflict_candidates", 0
+                    ),
                     "verified_mathematical_properties_indexed": claims_cov.get(
                         "verified_mathematical_properties", 0
                     ),
@@ -766,7 +770,9 @@ class RetrievalService:
                     ),
                     "matched_direct_conflicts_for_topic": len(direct_conflicts),
                     "loosely_related_exploratory_count": len(loosely_related),
-                    "abstained_from_direct_g4_conflict": bool(conflict_detail["abstained"]),
+                    "abstained_from_direct_g4_conflict": bool(
+                        conflict_detail["abstained"]
+                    ),
                 },
                 "query_anchors": conflict_detail["query_anchors"],
                 "consolidated_conflicts_and_incompatibilities": direct_conflicts,
@@ -1196,7 +1202,12 @@ class RetrievalService:
                         source_kind=(
                             "neo4j_and_sqlite"
                             if parsed_sql
-                            else ("neo4j_only" if prov and prov.get("verification_status") == "neo4j_only" else "")
+                            else (
+                                "neo4j_only"
+                                if prov
+                                and prov.get("verification_status") == "neo4j_only"
+                                else ""
+                            )
                         ),
                     )
                     return {

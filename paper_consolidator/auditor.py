@@ -35,7 +35,9 @@ class KnowledgeIntegrityAuditor:
         self.store = store
         self.repair = repair_engine or CanonicalRepairEngine(store)
 
-    def scan_and_enqueue_audits(self, *, limit_per_category: int = 15) -> dict[str, int]:
+    def scan_and_enqueue_audits(
+        self, *, limit_per_category: int = 15
+    ) -> dict[str, int]:
         """Scan all Section-12 integrity categories and enqueue bounded audit items."""
         enqueued: dict[str, int] = {
             "incompatible_acronym_expansions": 0,
@@ -162,7 +164,9 @@ class KnowledgeIntegrityAuditor:
                         summary=f"Lexical hub candidate '{r['preferred_name']}' ({reason})",
                         details={
                             "reason": reason,
-                            "supporting_papers_count": int(r["supporting_papers_count"]),
+                            "supporting_papers_count": int(
+                                r["supporting_papers_count"]
+                            ),
                         },
                     )
                     enqueued["high_degree_lexical_hub"] += 1
@@ -271,7 +275,9 @@ class KnowledgeIntegrityAuditor:
         details = audit_item.get("details") or {}
         report_id = details.get("report_id") or audit_item["target_id"]
         anomaly_type = str(details.get("anomaly_type") or "").lower()
-        entity_ids = [str(e).strip() for e in (details.get("entity_ids") or []) if str(e).strip()]
+        entity_ids = [
+            str(e).strip() for e in (details.get("entity_ids") or []) if str(e).strip()
+        ]
         query_text = str(details.get("query_text") or "").strip()
 
         # Resolve candidate canonical IDs from entity_ids or query_text
@@ -321,7 +327,8 @@ class KnowledgeIntegrityAuditor:
             else:
                 # Check if lexical hub noise
                 noisy, reason = is_lexical_noise(
-                    cc["preferred_name"], degree=int(cc.get("supporting_papers_count", 0))
+                    cc["preferred_name"],
+                    degree=int(cc.get("supporting_papers_count", 0)),
                 )
                 if noisy:
                     conn = self.store._connect()
@@ -379,7 +386,9 @@ class KnowledgeIntegrityAuditor:
             elif m.get("lifecycle_state") == "stale":
                 self.repair.revalidate_stale_mechanisms(limit=5)
                 repaired_any = True
-                notes_parts.append(f"Revalidated stale mechanism {mid} ('{m['name']}').")
+                notes_parts.append(
+                    f"Revalidated stale mechanism {mid} ('{m['name']}')."
+                )
             elif "false_positive" in anomaly_type or "irrelevant" in anomaly_type:
                 notes_parts.append(
                     f"Confirmed mechanism {mid} ('{m['name']}') exists; search specificity threshold active."
@@ -498,13 +507,17 @@ class KnowledgeIntegrityAuditor:
                             base0, _ = extract_base_and_acronym(ents[0])
                             for e in ents[1:10]:
                                 base_e, _ = extract_base_and_acronym(e)
-                                if base0 and base_e and not are_expanded_names_compatible(base0, base_e):
+                                if (
+                                    base0
+                                    and base_e
+                                    and not are_expanded_names_compatible(base0, base_e)
+                                ):
                                     incompat = True
                                     break
-                        note = (
-                            f"Flagged high-diversity cluster {tid} (incompatible_variants={incompat})."
-                        )
-                    self.store.complete_audit(aid, status="completed", resolution_notes=note)
+                        note = f"Flagged high-diversity cluster {tid} (incompatible_variants={incompat})."
+                    self.store.complete_audit(
+                        aid, status="completed", resolution_notes=note
+                    )
                 else:
                     # provenance_mismatch, contradictory_metadata, stale_claims, inconsistent_definitions
                     self.store.complete_audit(

@@ -16,10 +16,41 @@ import unicodedata
 # Mathematical symbol names that appear in parentheses as variable notation (NOT acronyms!)
 MATH_SYMBOL_NAMES: frozenset[str] = frozenset(
     {
-        "alpha", "beta", "gamma", "delta", "epsilon", "varepsilon", "zeta", "eta",
-        "theta", "vartheta", "iota", "kappa", "lambda", "mu", "nu", "xi", "omicron",
-        "pi", "rho", "varrho", "sigma", "varsigma", "tau", "upsilon", "phi", "varphi",
-        "chi", "psi", "omega", "nabla", "partial", "infty", "eps", "lam", "var",
+        "alpha",
+        "beta",
+        "gamma",
+        "delta",
+        "epsilon",
+        "varepsilon",
+        "zeta",
+        "eta",
+        "theta",
+        "vartheta",
+        "iota",
+        "kappa",
+        "lambda",
+        "mu",
+        "nu",
+        "xi",
+        "omicron",
+        "pi",
+        "rho",
+        "varrho",
+        "sigma",
+        "varsigma",
+        "tau",
+        "upsilon",
+        "phi",
+        "varphi",
+        "chi",
+        "psi",
+        "omega",
+        "nabla",
+        "partial",
+        "infty",
+        "eps",
+        "lam",
+        "var",
     }
 )
 
@@ -78,7 +109,6 @@ SHORT_SCIENTIFIC_WHITELIST: frozenset[str] = frozenset(
         "RKHS",
         "SVM",
         "KNN",
-        "PCA",
         "LDA",
         "QDA",
         "LP",
@@ -95,7 +125,6 @@ SHORT_SCIENTIFIC_WHITELIST: frozenset[str] = frozenset(
         "LU",
         "EVD",
         "Cholesky",
-        "FFT",
         "DCT",
         "DWT",
         "FIR",
@@ -130,15 +159,12 @@ SHORT_SCIENTIFIC_WHITELIST: frozenset[str] = frozenset(
         "LWE",
         "RLWE",
         "FHE",
-        "MPC",
         "ZKP",
         "OAuth",
         "PAC",
         "VC",
         "MAP",
         "MLE",
-        "MCMC",
-        "KL",
         "MI",
         "SNR",
         "MSE",
@@ -431,7 +457,18 @@ def are_expanded_names_compatible(name_a: str, name_b: str) -> tuple[bool, float
     # Morphological root matching for same-length multi-word phrases
     # (e.g., 'spike neural network' <-> 'spiking neural network', 'binarized neural network' <-> 'binary neural network')
     def _stem_root(tok: str) -> str:
-        for suf in ("ization", "ising", "izing", "ized", "ised", "ing", "ed", "ary", "al", "ic"):
+        for suf in (
+            "ization",
+            "ising",
+            "izing",
+            "ized",
+            "ised",
+            "ing",
+            "ed",
+            "ary",
+            "al",
+            "ic",
+        ):
             if len(tok) > len(suf) + 2 and tok.endswith(suf):
                 return tok[: -len(suf)]
         return tok
@@ -479,16 +516,18 @@ def singularize_token(token: str) -> str:
         return token
     if token.endswith("ies") and len(token) > 4:
         return token[:-3] + "y"
-    if token.endswith("ices") and len(token) > 5:
-        if token in ("matrices", "indices", "vertices"):
-            return token[:-4] + "ix" if token != "vertices" else "vertex"
-    if token.endswith("ses") and len(token) > 5:
-        if (
-            token.endswith("processes")
-            or token.endswith("losses")
-            or token.endswith("classes")
-        ):
-            return token[:-2]
+    if (
+        token.endswith("ices")
+        and len(token) > 5
+        and token in ("matrices", "indices", "vertices")
+    ):
+        return token[:-4] + "ix" if token != "vertices" else "vertex"
+    if (
+        token.endswith("ses")
+        and len(token) > 5
+        and (token.endswith(("processes", "losses", "classes")))
+    ):
+        return token[:-2]
     if token.endswith("s") and not token.endswith(("ss", "us", "is", "as", "os")):
         return token[:-1]
     return token
@@ -559,13 +598,11 @@ def is_valid_lexical_match_term(term: str) -> bool:
         return False
     raw = unicode_clean(term)
     # Require >= 4 chars unless explicitly whitelisted scientific acronym
-    if (
+    return not (
         len(raw) < 4
         and raw not in SHORT_SCIENTIFIC_WHITELIST
         and raw.upper() not in SHORT_SCIENTIFIC_WHITELIST
-    ):
-        return False
-    return True
+    )
 
 
 def word_boundary_contains(haystack: str, needle: str) -> bool:

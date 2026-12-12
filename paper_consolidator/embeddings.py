@@ -155,6 +155,7 @@ class EmbeddingIndex:
             try:
                 vec = json.loads(r["vector_json"])
             except Exception:
+                logger.debug("Skipping malformed cached embedding")
                 continue
             sim = _cosine(qvec, vec)
             if sim >= min_cosine:

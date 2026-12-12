@@ -402,7 +402,8 @@ def sync_nodes(driver, db_path: Path) -> set:
                                     "paper_hash": paper_hash,
                                     "name": tname,
                                     "statement": _safe_str(t, "statement"),
-                                    "epistemic_class": _safe_str(t, "epistemic_class") or None,
+                                    "epistemic_class": _safe_str(t, "epistemic_class")
+                                    or None,
                                 },
                             )
                     print(f"  📐 Imported {len(theorems)} Theorems")
@@ -569,12 +570,15 @@ def sync_relationships(driver, touched_hashes=None) -> None:
     try:
         from paper_consolidator.normalization import is_valid_lexical_match_term
     except Exception:
+
         def is_valid_lexical_match_term(term: str) -> bool:  # type: ignore[misc]
             return bool(term and len(term.strip()) >= 4)
 
     # Filter touched concept terms so empty strings, 1-char variables, generic hubs,
     # and short substring-collision traps ('TIO', 'ENT', 'TIN', ...) never generate new edges.
-    safe_touched_concepts = [c for c in touched_concepts_list if is_valid_lexical_match_term(c)]
+    safe_touched_concepts = [
+        c for c in touched_concepts_list if is_valid_lexical_match_term(c)
+    ]
 
     # Build a Cypher regex helper for word-boundary matching rather than raw substring CONTAINS.
     # Preserves all existing legacy relationships untouched; tags newly created ones with algo_version.
@@ -582,7 +586,12 @@ def sync_relationships(driver, touched_hashes=None) -> None:
         return re.sub(r"([\\.^$|?*+()\[\]{}])", r"\\\1", term.strip())
 
     safe_concept_pairs = [
-        {"name": c, "regex": r"(?i).*(?:^|[^a-z0-9_])" + _escape_regex(c) + r"(?:$|[^a-z0-9_]).*"}
+        {
+            "name": c,
+            "regex": r"(?i).*(?:^|[^a-z0-9_])"
+            + _escape_regex(c)
+            + r"(?:$|[^a-z0-9_]).*",
+        }
         for c in safe_touched_concepts
     ]
 

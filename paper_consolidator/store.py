@@ -9,7 +9,6 @@ from the live `papers.db` ingestion store so paper ingestion is never blocked.
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 import hashlib
 import json
 import re
@@ -17,6 +16,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -628,7 +628,9 @@ def compute_record_revision(
     extra: str = "",
 ) -> str:
     """Deterministic revision identifier for derived records & intra-response consistency checks."""
-    payload = f"{entity_id}|{updated_at}|{verification_status}|{lifecycle_state}|{extra}"
+    payload = (
+        f"{entity_id}|{updated_at}|{verification_status}|{lifecycle_state}|{extra}"
+    )
     return f"rev_{hashlib.sha256(payload.encode('utf-8')).hexdigest()[:12]}"
 
 
@@ -1988,13 +1990,19 @@ class ConsolidationStore:
             # Persist additive metadata columns (origin_type, lifecycle_state, fundamentality_breakdown, ranking_version)
             # Invariant: top-level fundamentality_score MUST ALWAYS agree with fundamentality_breakdown['score'].
             origin = mech.get("origin_type") or (
-                "auto_mined_candidate" if mid.startswith("mech_mined_") else "manually_seeded"
+                "auto_mined_candidate"
+                if mid.startswith("mech_mined_")
+                else "manually_seeded"
             )
             lstate = mech.get("lifecycle_state") or "current"
             breakdown = mech.get("fundamentality_breakdown")
             rver = (
                 mech.get("ranking_version")
-                or (breakdown.get("ranking_version") if isinstance(breakdown, dict) else None)
+                or (
+                    breakdown.get("ranking_version")
+                    if isinstance(breakdown, dict)
+                    else None
+                )
                 or "fundamentality_v1"
             )
             if isinstance(breakdown, dict) and breakdown:
@@ -2004,10 +2012,17 @@ class ConsolidationStore:
                         breakdown.get("score", 0.0),
                     )
                 )
-                if "score" in breakdown and abs(float(breakdown["score"]) - f_score) > 1e-6:
+                if (
+                    "score" in breakdown
+                    and abs(float(breakdown["score"]) - f_score) > 1e-6
+                ):
                     # Prefer breakdown's deterministic score when breakdown was recomputed alongside score
                     f_score = float(breakdown["score"])
-                breakdown = {**breakdown, "score": round(f_score, 4), "ranking_version": rver}
+                breakdown = {
+                    **breakdown,
+                    "score": round(f_score, 4),
+                    "ranking_version": rver,
+                }
                 conn.execute(
                     """
                     UPDATE formal_mechanisms
@@ -2140,16 +2155,76 @@ class ConsolidationStore:
             return []
         generic_mech_stops = frozenset(
             {
-                "the", "and", "for", "with", "that", "this", "from", "into", "over", "to",
-                "model", "models", "method", "methods", "function", "functions",
-                "neural", "network", "networks", "layer", "layers", "process",
-                "system", "systems", "mechanism", "mechanisms", "based", "learning",
-                "algorithm", "algorithms", "operation", "operations", "value", "values",
-                "input", "output", "data", "deep", "training", "inference", "approach",
-                "how", "what", "why", "does", "can", "related", "between", "under", "using",
-                "scale", "scaling", "scaled", "efficient", "efficiently", "efficiency",
-                "large", "small", "fast", "slow", "high", "low", "billion", "million",
-                "edge", "edges", "node", "nodes", "problem", "performance",
+                "the",
+                "and",
+                "for",
+                "with",
+                "that",
+                "this",
+                "from",
+                "into",
+                "over",
+                "to",
+                "model",
+                "models",
+                "method",
+                "methods",
+                "function",
+                "functions",
+                "neural",
+                "network",
+                "networks",
+                "layer",
+                "layers",
+                "process",
+                "system",
+                "systems",
+                "mechanism",
+                "mechanisms",
+                "based",
+                "learning",
+                "algorithm",
+                "algorithms",
+                "operation",
+                "operations",
+                "value",
+                "values",
+                "input",
+                "output",
+                "data",
+                "deep",
+                "training",
+                "inference",
+                "approach",
+                "how",
+                "what",
+                "why",
+                "does",
+                "can",
+                "related",
+                "between",
+                "under",
+                "using",
+                "scale",
+                "scaling",
+                "scaled",
+                "efficient",
+                "efficiently",
+                "efficiency",
+                "large",
+                "small",
+                "fast",
+                "slow",
+                "high",
+                "low",
+                "billion",
+                "million",
+                "edge",
+                "edges",
+                "node",
+                "nodes",
+                "problem",
+                "performance",
             }
         )
         raw_tokens = list(
@@ -2225,34 +2300,46 @@ class ConsolidationStore:
                 name_hits = sum(
                     1
                     for t in match_tokens
-                    if re.search(rf"(?<![a-z0-9]){re.escape(t)}s?(?![a-z0-9])", name_blob)
+                    if re.search(
+                        rf"(?<![a-z0-9]){re.escape(t)}s?(?![a-z0-9])", name_blob
+                    )
                 )
                 struct_hits = sum(
                     1
                     for t in match_tokens
-                    if re.search(rf"(?<![a-z0-9]){re.escape(t)}s?(?![a-z0-9])", struct_blob)
+                    if re.search(
+                        rf"(?<![a-z0-9]){re.escape(t)}s?(?![a-z0-9])", struct_blob
+                    )
                 )
                 desc_hits = sum(
                     1
                     for t in match_tokens
-                    if re.search(rf"(?<![a-z0-9]){re.escape(t)}s?(?![a-z0-9])", desc_blob)
+                    if re.search(
+                        rf"(?<![a-z0-9]){re.escape(t)}s?(?![a-z0-9])", desc_blob
+                    )
                 )
                 total_distinct = sum(
                     1
                     for t in match_tokens
-                    if re.search(rf"(?<![a-z0-9]){re.escape(t)}s?(?![a-z0-9])", full_blob)
+                    if re.search(
+                        rf"(?<![a-z0-9]){re.escape(t)}s?(?![a-z0-9])", full_blob
+                    )
                 )
                 if total_distinct == 0:
                     continue
                 # If query has specific tokens, require at least one specific hit in name/structure,
                 # or >=2 distinct specific hits in description (blocks single-word lexical accidents!)
-                if specific_tokens and name_hits == 0 and struct_hits == 0 and desc_hits < 2:
+                if (
+                    specific_tokens
+                    and name_hits == 0
+                    and struct_hits == 0
+                    and desc_hits < 2
+                ):
                     continue
 
-                exact_name_or_alias = (
-                    ql == m["name"].strip().lower()
-                    or ql in {a.strip().lower() for a in m["aliases"]}
-                )
+                exact_name_or_alias = ql == m["name"].strip().lower() or ql in {
+                    a.strip().lower() for a in m["aliases"]
+                }
                 phrase_bonus = (
                     4.0
                     if exact_name_or_alias
@@ -2621,12 +2708,13 @@ class ConsolidationStore:
                     "neo4j_only": int(dim_rows["neo4j_only_presence"] or 0),
                 },
                 "original_source_availability": {
-                    "local_pdf_or_source_accessible": int(dim_rows["local_pdf_or_source"] or 0),
+                    "local_pdf_or_source_accessible": int(
+                        dim_rows["local_pdf_or_source"] or 0
+                    ),
                     "ocr_cache_present": int(dim_rows["ocr_cache_present"] or 0),
                     "no_local_original_source": max(
                         0,
-                        prov_total
-                        - int(dim_rows["verbatim_passage_capable"] or 0),
+                        prov_total - int(dim_rows["verbatim_passage_capable"] or 0),
                     ),
                 },
                 "source_identity_verification": {
@@ -2636,8 +2724,12 @@ class ConsolidationStore:
                     ),
                 },
                 "passage_retrieval_capability": {
-                    "verbatim_pdf_or_ocr": int(dim_rows["verbatim_passage_capable"] or 0),
-                    "extracted_sections_only": int(dim_rows["extracted_sections_only"] or 0),
+                    "verbatim_pdf_or_ocr": int(
+                        dim_rows["verbatim_passage_capable"] or 0
+                    ),
+                    "extracted_sections_only": int(
+                        dim_rows["extracted_sections_only"] or 0
+                    ),
                     "unavailable_neo4j_only": int(dim_rows["neo4j_only_presence"] or 0),
                 },
             }
@@ -2764,7 +2856,9 @@ class ConsolidationStore:
                 f"SELECT COUNT(*) FROM scientific_relationships WHERE rel_type IN ({c_ph}) AND creation_method = 'human_reviewed'",
                 c_types,
             ).fetchone()[0]
-            conflicts_verified = int(conflicts_verified_math) + int(conflicts_verified_emp)
+            conflicts_verified = int(conflicts_verified_math) + int(
+                conflicts_verified_emp
+            )
             conflicts_total = sum(conflicts_by_type.values())
             conflicts_candidates = max(0, conflicts_total - conflicts_verified)
 
@@ -2996,9 +3090,7 @@ class ConsolidationStore:
         finally:
             conn.close()
 
-    def has_negative_constraint(
-        self, key_a: str, key_b: str
-    ) -> dict[str, Any] | None:
+    def has_negative_constraint(self, key_a: str, key_b: str) -> dict[str, Any] | None:
         if not self.available() or not key_a or not key_b:
             return None
         ka, kb = sorted([key_a.strip().lower(), key_b.strip().lower()])
@@ -3079,7 +3171,9 @@ class ConsolidationStore:
         rationale: str = "",
     ) -> str:
         ts = now_iso()
-        rid = stable_id("rev", f"{target_type}:{target_id}:{action}:{ts}:{time.time_ns()}")
+        rid = stable_id(
+            "rev", f"{target_type}:{target_id}:{action}:{ts}:{time.time_ns()}"
+        )
         conn = self._connect()
         try:
             conn.execute(
@@ -3130,7 +3224,15 @@ class ConsolidationStore:
                     status = excluded.status,
                     updated_at = excluded.updated_at
                 """,
-                (did, upstream_type, upstream_id, downstream_type, downstream_id, status, now_iso()),
+                (
+                    did,
+                    upstream_type,
+                    upstream_id,
+                    downstream_type,
+                    downstream_id,
+                    status,
+                    now_iso(),
+                ),
             )
             conn.commit()
             return did
@@ -3158,10 +3260,15 @@ class ConsolidationStore:
                     "SELECT mechanism_id FROM formal_mechanisms WHERE canonical_concept_id = ?",
                     (upstream_id,),
                 ).fetchall()
-                existing_pairs = {(r["downstream_type"], r["downstream_id"]) for r in rows}
+                existing_pairs = {
+                    (r["downstream_type"], r["downstream_id"]) for r in rows
+                }
                 for mr in m_rows:
                     if ("FormalMechanism", mr["mechanism_id"]) not in existing_pairs:
-                        did = stable_id("dep", f"CanonicalConcept:{upstream_id}->FormalMechanism:{mr['mechanism_id']}")
+                        did = stable_id(
+                            "dep",
+                            f"CanonicalConcept:{upstream_id}->FormalMechanism:{mr['mechanism_id']}",
+                        )
                         conn.execute(
                             """
                             INSERT OR IGNORE INTO dependency_links
@@ -3170,7 +3277,9 @@ class ConsolidationStore:
                             """,
                             (did, upstream_id, mr["mechanism_id"], ts),
                         )
-                        affected.append({"type": "FormalMechanism", "id": mr["mechanism_id"]})
+                        affected.append(
+                            {"type": "FormalMechanism", "id": mr["mechanism_id"]}
+                        )
 
             for r in rows:
                 dtype, did_val = r["downstream_type"], r["downstream_id"]
@@ -3217,7 +3326,9 @@ class ConsolidationStore:
         finally:
             conn.close()
 
-    def mark_dependency_revalidated(self, downstream_type: str, downstream_id: str) -> None:
+    def mark_dependency_revalidated(
+        self, downstream_type: str, downstream_id: str
+    ) -> None:
         ts = now_iso()
         conn = self._connect()
         try:
@@ -3290,7 +3401,9 @@ class ConsolidationStore:
                     claim.get("units", ""),
                     claim.get("environment_or_population", ""),
                     json.dumps(claim.get("assumptions") or [], ensure_ascii=False),
-                    json.dumps(claim.get("applicability_conditions") or [], ensure_ascii=False),
+                    json.dumps(
+                        claim.get("applicability_conditions") or [], ensure_ascii=False
+                    ),
                     claim.get("comparator", ""),
                     claim.get("methodology", ""),
                     json.dumps(claim.get("math_spec") or {}, ensure_ascii=False),
@@ -3331,7 +3444,9 @@ class ConsolidationStore:
                     "units": r["units"],
                     "environment_or_population": r["environment_or_population"],
                     "assumptions": _jloads(r["assumptions_json"], []),
-                    "applicability_conditions": _jloads(r["applicability_conditions"], []),
+                    "applicability_conditions": _jloads(
+                        r["applicability_conditions"], []
+                    ),
                     "comparator": r["comparator"],
                     "methodology": r["methodology"],
                     "math_spec": _jloads(r["math_spec_json"], {}),
@@ -3374,7 +3489,9 @@ class ConsolidationStore:
                     "units": r["units"],
                     "environment_or_population": r["environment_or_population"],
                     "assumptions": _jloads(r["assumptions_json"], []),
-                    "applicability_conditions": _jloads(r["applicability_conditions"], []),
+                    "applicability_conditions": _jloads(
+                        r["applicability_conditions"], []
+                    ),
                     "comparator": r["comparator"],
                     "methodology": r["methodology"],
                     "math_spec": _jloads(r["math_spec_json"], {}),
@@ -3460,7 +3577,9 @@ class ConsolidationStore:
         finally:
             conn.close()
 
-    def complete_audit(self, audit_id: str, *, status: str, resolution_notes: str = "") -> None:
+    def complete_audit(
+        self, audit_id: str, *, status: str, resolution_notes: str = ""
+    ) -> None:
         conn = self._connect()
         try:
             conn.execute(

@@ -163,7 +163,11 @@ def main() -> int:
             clusters = svc.repair.detect_contaminated_clusters(limit=args.limit)
             print(
                 json.dumps(
-                    {"dry_run": True, "contaminated_detected": len(clusters), "sample": clusters[:25]},
+                    {
+                        "dry_run": True,
+                        "contaminated_detected": len(clusters),
+                        "sample": clusters[:25],
+                    },
                     indent=2,
                 )
             )

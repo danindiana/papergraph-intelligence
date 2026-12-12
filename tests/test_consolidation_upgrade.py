@@ -37,7 +37,7 @@ from paper_consolidator.resolver import EntityResolver
 from paper_consolidator.service import PaperConsolidator
 from paper_consolidator.store import ConsolidationStore
 from pgis.config import PGISConfig
-from pgis.mcp_server import MCPHandler, TOOL_DEFINITIONS
+from pgis.mcp_server import TOOL_DEFINITIONS, MCPHandler
 from pgis.retrieval import RetrievalService
 from pgis.telemetry import TelemetryStore
 
@@ -508,6 +508,27 @@ def test_batched_transactions_fts5_pdf_inventory_yaml_and_mechanism_miner(
     assert abs(_cosine([1.0, 0.0], [0.0, 1.0]) - 0.0) < 1e-6
 
 
+def test_embedding_search_skips_malformed_cached_vectors(tmp_path, monkeypatch, caplog):
+    from paper_consolidator.embeddings import EmbeddingIndex
+
+    index = EmbeddingIndex(tmp_path / "embeddings.db", enabled=True)
+    monkeypatch.setattr(index, "embed_text", lambda _: [1.0, 0.0])
+    with sqlite3.connect(index.db_path) as conn:
+        conn.executemany(
+            "INSERT INTO concept_embeddings VALUES (?, ?, ?, ?, ?)",
+            [
+                ("bad", "CanonicalConcept", "Bad", index.model, "invalid"),
+                ("good", "CanonicalConcept", "Good", index.model, "[1.0, 0.0]"),
+            ],
+        )
+    caplog.set_level("DEBUG", logger="paper_consolidator.embeddings")
+
+    hits = index.search_similar("query")
+
+    assert [hit["entity_id"] for hit in hits] == ["good"]
+    assert "Skipping malformed cached embedding" in caplog.text
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Integrity & Continuous Revision Upgrade Regression Tests (Section 16)
 # ──────────────────────────────────────────────────────────────────────────────
@@ -730,8 +751,12 @@ def test_mechanism_retrieval_specificity_and_fundamentality_breakdown(tmp_path: 
     assert "components" in hits_sm[0]["fundamentality_breakdown"]
 
     # Provisional auto-mined scores are strictly discounted relative to verified mechanisms
-    ver_score, ver_bd = compute_fundamentality_with_breakdown(
-        verified_domains=["machine_learning", "statistical_physics", "information_theory"],
+    ver_score, _ver_bd = compute_fundamentality_with_breakdown(
+        verified_domains=[
+            "machine_learning",
+            "statistical_physics",
+            "information_theory",
+        ],
         candidate_domains=[],
         computational_operations=["exp", "sum", "div"],
         confirmed_supporting=10,
@@ -740,7 +765,11 @@ def test_mechanism_retrieval_specificity_and_fundamentality_breakdown(tmp_path: 
     )
     prov_score, prov_bd = compute_fundamentality_with_breakdown(
         verified_domains=[],
-        candidate_domains=["machine_learning", "statistical_physics", "information_theory"],
+        candidate_domains=[
+            "machine_learning",
+            "statistical_physics",
+            "information_theory",
+        ],
         computational_operations=["exp", "sum", "div"],
         confirmed_supporting=0,
         provisional_supporting=10,
@@ -948,7 +977,12 @@ def test_mcp_capability_manifest_and_client_tool_aware_recommendations(tmp_path:
 
     # 1. initialize advertises listChanged=True and consistent version metadata
     init_resp, sid = mcp.handle_jsonrpc(
-        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "hermes-test"}}},
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"clientInfo": {"name": "hermes-test"}},
+        },
         session_id=None,
         client_ip="127.0.0.1",
     )
@@ -956,7 +990,11 @@ def test_mcp_capability_manifest_and_client_tool_aware_recommendations(tmp_path:
     assert init_resp["result"]["capabilities"]["tools"]["listChanged"] is True
     sinfo = init_resp["result"]["serverInfo"]
     manifest = get_version_manifest()
-    assert sinfo["tool_manifest_version"] == TOOL_MANIFEST_VERSION == manifest["tool_manifest_version"]
+    assert (
+        sinfo["tool_manifest_version"]
+        == TOOL_MANIFEST_VERSION
+        == manifest["tool_manifest_version"]
+    )
     assert sinfo["tool_count"] == 15
     assert "resolve_concept" in manifest["tools"]
     assert "report_anomaly" in manifest["tools"]
@@ -974,7 +1012,10 @@ def test_mcp_capability_manifest_and_client_tool_aware_recommendations(tmp_path:
     )
     payload_before = json.loads(call_before["result"]["content"][0]["text"])
     assert "capability_sync_hint" in payload_before
-    assert payload_before["service_versions"]["tool_manifest_version"] == TOOL_MANIFEST_VERSION
+    assert (
+        payload_before["service_versions"]["tool_manifest_version"]
+        == TOOL_MANIFEST_VERSION
+    )
 
     # 3. After tools/list, session manifest is synchronized and hint clears
     list_resp, _ = mcp.handle_jsonrpc(
@@ -1065,21 +1106,26 @@ def test_intra_response_canonical_consistency(tmp_path: Path):
 
     res, _ = retrieval.search_concepts("Spike Neural Network")
     per_hit = res["concepts"][0]["canonical_concept"]
-    arr_matches = [
-        c for c in res["canonical_concepts"] if c["canonical_id"] == cid
-    ]
+    arr_matches = [c for c in res["canonical_concepts"] if c["canonical_id"] == cid]
     assert len(arr_matches) >= 1
     arr_hit = arr_matches[0]
 
     # Intra-response canonical consistency invariants:
     assert per_hit["canonical_id"] == arr_hit["canonical_id"] == cid
-    assert per_hit["verification_status"] == arr_hit["verification_status"] == "candidate_available"
+    assert (
+        per_hit["verification_status"]
+        == arr_hit["verification_status"]
+        == "candidate_available"
+    )
     assert per_hit["revision_id"] == arr_hit["revision_id"]
     assert per_hit["revision_id"].startswith("rev_")
     assert per_hit["lifecycle_state"] == arr_hit["lifecycle_state"]
     assert per_hit["is_active"] == arr_hit["is_active"] is True
     # Assignment-level status preserved strictly in its own separate sub-object
-    assert per_hit["assignment"]["assignment_verification_status"] == "verified_conditional"
+    assert (
+        per_hit["assignment"]["assignment_verification_status"]
+        == "verified_conditional"
+    )
 
 
 def test_conflict_retrieval_precision_and_abstention_for_gnn_scaling(tmp_path: Path):
@@ -1180,7 +1226,10 @@ def test_conflict_retrieval_precision_and_abstention_for_gnn_scaling(tmp_path: P
     )
     assert abstain_det["abstained"] is True
     assert abstain_det["direct_conflicts"] == []
-    assert "does not establish the scientific claim" in abstain_det["abstention_note"].lower()
+    assert (
+        "does not establish the scientific claim"
+        in abstain_det["abstention_note"].lower()
+    )
 
 
 def test_narrow_mathematical_property_verifications(tmp_path: Path):
@@ -1364,14 +1413,22 @@ def test_orthogonal_provenance_dimensions_and_versioned_fundamentality(tmp_path:
     assert res["ranking_version"] == FUNDAMENTALITY_RANKING_VERSION
     m = store.get_mechanism("mech_mined_old_v1")
     assert m["ranking_version"] == FUNDAMENTALITY_RANKING_VERSION
-    assert m["fundamentality_breakdown"]["ranking_version"] == FUNDAMENTALITY_RANKING_VERSION
+    assert (
+        m["fundamentality_breakdown"]["ranking_version"]
+        == FUNDAMENTALITY_RANKING_VERSION
+    )
     assert m["fundamentality_breakdown"]["comparable_only_within_version"] is True
     assert m["fundamentality_score"] < 0.54  # provisional discount applied!
-    assert abs(m["fundamentality_score"] - m["fundamentality_breakdown"]["score"]) < 1e-6
+    assert (
+        abs(m["fundamentality_score"] - m["fundamentality_breakdown"]["score"]) < 1e-6
+    )
 
 
-def test_ddpm_link_score_consistency_ranking_separation_and_stale_session_404(tmp_path: Path):
+def test_ddpm_link_score_consistency_ranking_separation_and_stale_session_404(
+    tmp_path: Path,
+):
     from fastapi.testclient import TestClient
+
     from pgis.server import create_app
 
     cons_db = tmp_path / "final_checks.db"
@@ -1383,7 +1440,12 @@ def test_ddpm_link_score_consistency_ranking_separation_and_stale_session_404(tm
     # 1. Linking a paper to DDPM MUST keep top-level fundamentality_score == breakdown.score atomically!
     linked = engine.link_paper_to_mechanisms(
         paper_hash="p_ddpm_consistency",
-        concepts=[{"name": "Denoising Diffusion Probabilistic Model (DDPM)", "definition": "Generative reverse diffusion."}],
+        concepts=[
+            {
+                "name": "Denoising Diffusion Probabilistic Model (DDPM)",
+                "definition": "Generative reverse diffusion.",
+            }
+        ],
         algorithms=[],
         summary_md="We train a denoising diffusion model (DDPM) for score-based generative image sampling.",
         logic_md="",
@@ -1391,16 +1453,35 @@ def test_ddpm_link_score_consistency_ranking_separation_and_stale_session_404(tm
     assert linked >= 1
     ddpm = store.get_mechanism("mech_generative_score_diffusion")
     assert ddpm is not None
-    assert abs(ddpm["fundamentality_score"] - ddpm["fundamentality_breakdown"]["score"]) < 1e-6
+    assert (
+        abs(ddpm["fundamentality_score"] - ddpm["fundamentality_breakdown"]["score"])
+        < 1e-6
+    )
 
     # 2. search_mechanisms explicitly separates intrinsic, relevance, and composite ranking scores
     hits = store.search_mechanisms("DDPM generative diffusion", limit=5)
     assert len(hits) >= 1
     h0 = hits[0]
     assert abs(h0["intrinsic_fundamentality_score"] - h0["fundamentality_score"]) < 1e-6
-    assert abs(h0["intrinsic_fundamentality_score"] - h0["fundamentality_breakdown"]["score"]) < 1e-6
+    assert (
+        abs(
+            h0["intrinsic_fundamentality_score"]
+            - h0["fundamentality_breakdown"]["score"]
+        )
+        < 1e-6
+    )
     assert h0["query_relevance_score"] > 0
-    assert abs(h0["composite_ranking_score"] - round(h0["query_relevance_score"] + 0.6 * h0["intrinsic_fundamentality_score"], 3)) < 2e-3
+    assert (
+        abs(
+            h0["composite_ranking_score"]
+            - round(
+                h0["query_relevance_score"]
+                + 0.6 * h0["intrinsic_fundamentality_score"],
+                3,
+            )
+        )
+        < 2e-3
+    )
 
     # 3. Stale/unknown Mcp-Session-Id returns HTTP 404 per MCP Streamable HTTP spec,
     #    forcing remote clients to re-initialize and discover all 15 tools cleanly!
@@ -1418,7 +1499,12 @@ def test_ddpm_link_score_consistency_ranking_separation_and_stale_session_404(tm
     stale_resp = client.post(
         "/mcp",
         headers={**hdrs, "Mcp-Session-Id": "stale_pre_upgrade_session_id"},
-        json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "search_mechanisms", "arguments": {"query": "Softmax"}}},
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "search_mechanisms", "arguments": {"query": "Softmax"}},
+        },
     )
     assert stale_resp.status_code == 404
 
@@ -1426,7 +1512,12 @@ def test_ddpm_link_score_consistency_ranking_separation_and_stale_session_404(tm
     init_r = client.post(
         "/mcp",
         headers=hdrs,
-        json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "hermes"}}},
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"clientInfo": {"name": "hermes"}},
+        },
     )
     assert init_r.status_code == 200
     new_sid = init_r.headers["Mcp-Session-Id"]
@@ -1440,7 +1531,12 @@ def test_ddpm_link_score_consistency_ranking_separation_and_stale_session_404(tm
     call_r = client.post(
         "/mcp",
         headers={**hdrs, "Mcp-Session-Id": new_sid},
-        json={"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "search_mechanisms", "arguments": {"query": "Softmax"}}},
+        json={
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "search_mechanisms", "arguments": {"query": "Softmax"}},
+        },
     )
     assert call_r.status_code == 200
     body = json.loads(call_r.json()["result"]["content"][0]["text"])
@@ -1450,8 +1546,19 @@ def test_ddpm_link_score_consistency_ranking_separation_and_stale_session_404(tm
     ce_r = client.post(
         "/mcp",
         headers={**hdrs, "Mcp-Session-Id": new_sid},
-        json={"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "find_counterevidence", "arguments": {"claim_or_topic": "topological quantum braiding scaling"}}},
+        json={
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "find_counterevidence",
+                "arguments": {"claim_or_topic": "topological quantum braiding scaling"},
+            },
+        },
     )
     ce_body = json.loads(ce_r.json()["result"]["content"][0]["text"])
     assert ce_body["conflict_layer_status"]["abstained_from_direct_g4_conflict"] is True
-    assert "does not establish the scientific claim" in ce_body["conflict_abstention_note"].lower()
+    assert (
+        "does not establish the scientific claim"
+        in ce_body["conflict_abstention_note"].lower()
+    )

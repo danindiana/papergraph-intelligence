@@ -8,8 +8,8 @@ equivalences, epistemic classifications, and repaired provenance records.
 
 from __future__ import annotations
 
-from pathlib import Path
 import re
+from pathlib import Path
 from typing import Any
 
 from paper_consolidator.mechanisms import MechanismEngine
@@ -21,24 +21,112 @@ from paper_consolidator.store import CONFLICT_REL_TYPES, ConsolidationStore
 # scientific conflicts (e.g., "GNN scaling" matching "scaling" inside a Differential Privacy paper).
 _CONFLICT_STOPWORDS = frozenset(
     {
-        "the", "and", "for", "with", "from", "into", "over", "under", "that", "this",
-        "can", "does", "do", "are", "is", "in", "on", "to", "by", "as", "at", "or", "an",
-        "scale", "scaling", "scales", "scaled", "efficient", "efficiently", "efficiency",
-        "large", "small", "fast", "slow", "billion", "million", "massive", "huge",
-        "performance", "training", "inference", "accuracy", "latency", "memory", "speed",
-        "model", "models", "method", "methods", "approach", "approaches", "system", "systems",
-        "network", "networks", "neural", "learning", "deep", "machine", "data", "dataset",
-        "based", "improve", "improves", "improved", "degrade", "degrades", "better", "worse",
-        "high", "low", "edge", "edges", "node", "nodes", "layer", "layers", "problem",
-        "study", "analysis", "framework", "algorithm", "algorithms", "paper", "result", "results",
-        "limitation", "limitations", "failure", "fails", "fail", "bound", "bounds", "tradeoff",
+        "the",
+        "and",
+        "for",
+        "with",
+        "from",
+        "into",
+        "over",
+        "under",
+        "that",
+        "this",
+        "can",
+        "does",
+        "do",
+        "are",
+        "is",
+        "in",
+        "on",
+        "to",
+        "by",
+        "as",
+        "at",
+        "or",
+        "an",
+        "scale",
+        "scaling",
+        "scales",
+        "scaled",
+        "efficient",
+        "efficiently",
+        "efficiency",
+        "large",
+        "small",
+        "fast",
+        "slow",
+        "billion",
+        "million",
+        "massive",
+        "huge",
+        "performance",
+        "training",
+        "inference",
+        "accuracy",
+        "latency",
+        "memory",
+        "speed",
+        "model",
+        "models",
+        "method",
+        "methods",
+        "approach",
+        "approaches",
+        "system",
+        "systems",
+        "network",
+        "networks",
+        "neural",
+        "learning",
+        "deep",
+        "machine",
+        "data",
+        "dataset",
+        "based",
+        "improve",
+        "improves",
+        "improved",
+        "degrade",
+        "degrades",
+        "better",
+        "worse",
+        "high",
+        "low",
+        "edge",
+        "edges",
+        "node",
+        "nodes",
+        "layer",
+        "layers",
+        "problem",
+        "study",
+        "analysis",
+        "framework",
+        "algorithm",
+        "algorithms",
+        "paper",
+        "result",
+        "results",
+        "limitation",
+        "limitations",
+        "failure",
+        "fails",
+        "fail",
+        "bound",
+        "bounds",
+        "tradeoff",
     }
 )
 
 # Well-known abbreviation <-> expanded phrase equivalents for conflict subject anchoring
 _SUBJECT_SYNONYMS: dict[str, tuple[str, ...]] = {
     "gnn": ("graph neural network", "graph neural networks", "gnn", "gnns"),
-    "graph neural network": ("gnn", "gnns", "graph neural network", "graph neural networks"),
+    "graph neural network": (
+        "gnn",
+        "gnns",
+        "graph neural network",
+        "graph neural networks",
+    ),
     "bnn": ("binarized neural network", "binary neural network", "bnn"),
     "snn": ("spiking neural network", "spike neural network", "snn"),
     "ddm": ("drift diffusion", "drift-diffusion", "ddm"),
@@ -269,7 +357,8 @@ class ConsolidationReader:
                 mechs = [
                     m
                     for m in mechs
-                    if m.get("lifecycle_state", "current") not in ("stale", "rejected", "superseded")
+                    if m.get("lifecycle_state", "current")
+                    not in ("stale", "rejected", "superseded")
                 ][:limit]
             return mechs
         except Exception:
@@ -523,8 +612,7 @@ class ConsolidationReader:
             }
 
         neg_types = sorted(
-            CONFLICT_REL_TYPES
-            | {"INCOMPATIBLE_WITH", "VIOLATES_INVARIANT"}
+            CONFLICT_REL_TYPES | {"INCOMPATIBLE_WITH", "VIOLATES_INVARIANT"}
         )
         rels = self._store.get_relationships(rel_types=neg_types, limit=500)
         if not rels:
@@ -572,7 +660,9 @@ class ConsolidationReader:
             if m.get("relevance_match_kind") == "direct_mechanism_match"
             and any(
                 _word_hit(
-                    normalize_concept_key(m["name"] + " " + " ".join(m.get("aliases") or [])),
+                    normalize_concept_key(
+                        m["name"] + " " + " ".join(m.get("aliases") or [])
+                    ),
                     st,
                 )
                 for st in (specific_tokens or raw_tokens)
@@ -615,8 +705,7 @@ class ConsolidationReader:
         ]
         claims_map = self._store.get_claims_by_ids(claim_ids)
         all_mechs_map = {
-            m["mechanism_id"]: m
-            for m in self._store.search_mechanisms("", limit=200)
+            m["mechanism_id"]: m for m in self._store.search_mechanisms("", limit=200)
         }
 
         direct: list[dict[str, Any]] = []
@@ -679,7 +768,9 @@ class ConsolidationReader:
             if sid in anchor_cids or tid in anchor_cids:
                 score += 4.0
                 subject_matched = True
-                matched_entities.append(f"CanonicalConcept:{sid if sid in anchor_cids else tid}")
+                matched_entities.append(
+                    f"CanonicalConcept:{sid if sid in anchor_cids else tid}"
+                )
                 signals.append("canonical_id_match")
 
             # Signal B: Exact domain phrase / synonym match inside structured subject
@@ -693,23 +784,24 @@ class ConsolidationReader:
                     break
 
             # Signal C: Specific (non-stopword) token matches inside structured subject
-            subj_tok_hits = [
-                t for t in specific_tokens if _word_hit(subject_blob, t)
-            ]
+            subj_tok_hits = [t for t in specific_tokens if _word_hit(subject_blob, t)]
             if subj_tok_hits:
                 score += min(3.6, 1.8 * len(subj_tok_hits))
                 subject_matched = True
                 signals.append(f"subject_tokens:{','.join(subj_tok_hits[:4])}")
-                if subject_parts and f"Subject:{subject_parts[0]}" not in matched_entities:
+                if (
+                    subject_parts
+                    and f"Subject:{subject_parts[0]}" not in matched_entities
+                ):
                     matched_entities.append(f"Subject:{subject_parts[0]}")
 
             # Signal D: Body/derivation match ONLY (strictly down-weighted when subject is unrelated!)
             body_phr_hits = [
-                phr for phr in phrase_anchors if len(phr) >= 4 and _word_hit(body_blob, phr)
+                phr
+                for phr in phrase_anchors
+                if len(phr) >= 4 and _word_hit(body_blob, phr)
             ]
-            body_tok_hits = [
-                t for t in specific_tokens if _word_hit(body_blob, t)
-            ]
+            body_tok_hits = [t for t in specific_tokens if _word_hit(body_blob, t)]
             if body_phr_hits:
                 score += 1.6 if subject_matched else 1.2
                 signals.append(f"body_phrase:{body_phr_hits[0]}")
@@ -717,7 +809,9 @@ class ConsolidationReader:
                 if subject_matched:
                     score += min(1.0, 0.5 * len(body_tok_hits))
                     signals.append(f"body_tokens:{','.join(body_tok_hits[:3])}")
-                elif forensic_mode and len(body_tok_hits) >= max(1, min(2, len(specific_tokens))):
+                elif forensic_mode and len(body_tok_hits) >= max(
+                    1, min(2, len(specific_tokens))
+                ):
                     score += 0.9
                     signals.append(f"forensic_body_only:{','.join(body_tok_hits[:3])}")
 
@@ -742,9 +836,7 @@ class ConsolidationReader:
                     else "loosely_related_exploratory"
                 ),
                 "experimental_regime": (
-                    src_claim.get("environment_or_population", "")
-                    if src_claim
-                    else ""
+                    src_claim.get("environment_or_population", "") if src_claim else ""
                 ),
                 "is_verified_mathematical_property": is_verified_prop,
             }
