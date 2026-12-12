@@ -3462,7 +3462,22 @@ class ConsolidationStore:
                     priority = MIN(audit_queue.priority, excluded.priority),
                     summary = excluded.summary,
                     details_json = excluded.details_json,
-                    updated_at = excluded.updated_at
+                    updated_at = excluded.updated_at,
+                    -- audit_id is a stable hash of (category, target_type, target_id),
+                    -- so re-enqueueing means "this target needs looking at again".
+                    -- Leaving a 'completed' row completed made the queue
+                    -- write-once: a reopened anomaly, or a fresh report about the
+                    -- same entity, could never be re-audited. Reset to pending and
+                    -- clear the stale resolution, but never disturb an item another
+                    -- worker is currently holding.
+                    status = CASE
+                        WHEN audit_queue.status = 'in_progress' THEN audit_queue.status
+                        ELSE 'pending'
+                    END,
+                    resolution_notes = CASE
+                        WHEN audit_queue.status = 'in_progress' THEN audit_queue.resolution_notes
+                        ELSE ''
+                    END
                 """,
                 (
                     aid,
