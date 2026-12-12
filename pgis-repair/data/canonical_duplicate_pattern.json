@@ -1,0 +1,37 @@
+{
+  "groups": 1042,
+  "stats": {
+    "plain_plus_later_domain_suffixed": 911,
+    "other": 131
+  },
+  "domains": [
+    [
+      "systems and storage",
+      254
+    ],
+    [
+      "machine learning",
+      254
+    ],
+    [
+      "mathematics and probability",
+      199
+    ],
+    [
+      "cognitive neuroscience",
+      108
+    ],
+    [
+      "security and cryptography",
+      48
+    ],
+    [
+      "statistical physics",
+      39
+    ],
+    [
+      "finance and economics",
+      9
+    ]
+  ]
+}
