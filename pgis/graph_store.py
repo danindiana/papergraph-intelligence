@@ -935,10 +935,17 @@ class GraphStore:
                     """
                     MATCH (p:Paper)-[:PROPOSES]->(t:Theorem)
                     WHERE p.paper_hash IN $hashes AND t.name IS NOT NULL AND trim(t.name) <> ''
+                    // Total attribution breadth, not just the papers matched
+                    // here, so a name-conflated theorem can be flagged.
+                    CALL (t) {
+                        MATCH (q:Paper)-[:PROPOSES]->(t)
+                        RETURN count(DISTINCT q) AS attributed_paper_count
+                    }
                     RETURN DISTINCT t.name AS name,
                            coalesce(t.statement, '') AS statement,
                            p.paper_hash AS paper_hash,
                            p.name AS paper_name,
+                           attributed_paper_count,
                            'explicit_extraction' AS edge_provenance
                     LIMIT $limit
                     """,
@@ -1134,13 +1141,22 @@ class GraphStore:
                 WHERE t.name IS NOT NULL AND trim(t.name) <> ''
                   AND coalesce(t.statement, '') <> ''
                 WITH t, score LIMIT $fetch
+                // Theorem nodes are keyed by name and hold one statement, but a
+                // name can be attributed to hundreds of papers ("Theorem 1" has
+                // 426). Aggregate so one theorem yields one row instead of one
+                // row per attributed paper, and carry the count so retrieval can
+                // warn that the attribution may belong to a different paper.
                 OPTIONAL MATCH (p:Paper)-[:PROPOSES]->(t)
+                WITH t, score,
+                     count(DISTINCT p) AS attributed_paper_count,
+                     head(collect(p)) AS p
                 RETURN t.name AS name,
                        t.statement AS statement,
                        round(score, 3) AS score,
                        p.paper_hash AS paper_hash,
                        p.name AS paper_name,
                        p.processed_at AS processed_at,
+                       attributed_paper_count,
                        'extracted_theorem' AS evidence_kind
                 """,
                 {"q": lq, "fetch": min(limit * 4, 60)},

@@ -17,6 +17,7 @@ from pgis.config import PGISConfig, SUPPORTED_TOKEN_BUDGETS
 from pgis.consolidation_reader import ConsolidationReader
 from pgis.context_builder import build_knowledge_packet
 from pgis.doc_store import DocStore, tokenize_query
+from pgis.epistemic_guard import annotate_theorems, epistemic_note
 from pgis.graph_store import GraphStore
 from pgis.identity import (
     IdentifierClass,
@@ -438,6 +439,18 @@ class RetrievalService:
                 senses=senses,
                 concept_items=items,
             )
+            # search_concepts also surfaces :Theorem hits (entity_type ==
+            # 'Theorem'), which previously carried no epistemic status at all.
+            theorem_items = [
+                i for i in items if str(i.get("entity_type") or "") == "Theorem"
+            ]
+            if theorem_items:
+                annotate_theorems(
+                    theorem_items,
+                    self.consolidation.get_epistemic_for_entities(
+                        [str(i.get("name") or "") for i in theorem_items]
+                    ),
+                )
             return {
                 "query": query,
                 "retrieval_mode": "forensic_raw_legacy"
@@ -508,6 +521,20 @@ class RetrievalService:
                     concept, limit=6
                 ),
             }
+            # co_defined_theorems reach the agent straight from the graph with
+            # only name + statement; annotate them like every other path.
+            co_thms = data.get("co_defined_theorems") or []
+            if co_thms:
+                annotate_theorems(
+                    co_thms,
+                    self.consolidation.get_epistemic_for_entities(
+                        [str(t.get("name") or "") for t in co_thms]
+                    ),
+                )
+                data["theorem_epistemic_note"] = epistemic_note(
+                    len(co_thms),
+                    sum(1 for t in co_thms if not t.get("epistemically_classified")),
+                )
             mechs = self.consolidation.search_mechanisms(
                 concept, limit=4, min_score=1.2, exclude_stale=not forensic_mode
             )
@@ -604,13 +631,11 @@ class RetrievalService:
                 a.get("name", "") for a in entities["algorithms"]
             ]
             epi_map = self.consolidation.get_epistemic_for_entities(ent_names)
-            for t in entities["theorems"]:
-                if t.get("name") in epi_map:
-                    einfo = epi_map[t["name"]]
-                    t["epistemic_class"] = einfo["epistemic_class"]
-                    t["proof_status"] = einfo["proof_status"]
-                    if einfo.get("warning"):
-                        t["epistemic_warning"] = einfo["warning"]
+            # Annotate unconditionally. 28.5 % of theorem names have no row in
+            # epistemic_classifications, and the previous conditional left those
+            # with no class, no proof_status and no warning — silence an agent
+            # reads as endorsement.
+            annotate_theorems(entities["theorems"], epi_map)
             for a in entities["algorithms"]:
                 if a.get("name") in epi_map:
                     a["epistemic_class"] = epi_map[a["name"]]["epistemic_class"]
@@ -628,7 +653,15 @@ class RetrievalService:
                 "epistemic_note": (
                     "Items below include consolidated FormalMechanisms, structured claims, and LLM-extracted "
                     "paper-local concepts, theorems, algorithms, and findings. Check `epistemic_class` / "
-                    "`proof_status` / `origin_type` and verify critical claims with get_source_passage."
+                    "`proof_status` / `origin_type` and verify critical claims with get_source_passage. "
+                    + epistemic_note(
+                        len(entities["theorems"]),
+                        sum(
+                            1
+                            for t in entities["theorems"]
+                            if not t.get("epistemically_classified")
+                        ),
+                    )
                 ),
                 "formal_mechanisms": mechs,
                 "structured_claims": claims,
