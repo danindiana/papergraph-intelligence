@@ -1407,7 +1407,12 @@ class EntityResolver:
                 cand_discs = set(cand.get("disciplines") or [])
                 in_discs = set(inferred_discs)
                 def_sim = _token_jaccard(definition, cand.get("definition", ""))
-                if cand_discs and in_discs and not (cand_discs & in_discs) and def_sim < 0.12:
+                if (
+                    cand_discs
+                    and in_discs
+                    and not (cand_discs & in_discs)
+                    and def_sim < 0.12
+                ):
                     continue
                 cid = cand["canonical_id"]
                 self.store.upsert_canonical_concept(

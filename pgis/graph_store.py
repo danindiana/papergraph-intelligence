@@ -12,7 +12,7 @@ import re
 import time
 from typing import Any
 
-from neo4j import GraphDatabase, Query, READ_ACCESS
+from neo4j import READ_ACCESS, GraphDatabase, Query
 
 from paper_consolidator.normalization import is_lexical_noise
 from pgis.config import PGISConfig
@@ -148,16 +148,32 @@ _GENERIC_EVIDENCE_STOPWORDS = frozenset(
 def _extract_informative_tokens(text: str) -> tuple[set[str], set[str]]:
     """Return (specific_tokens, all_tokens) from a query string."""
     all_toks = {
-        t
-        for t in re.findall(r"[a-z0-9]+", (text or "").lower())
-        if len(t) >= 2
+        t for t in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(t) >= 2
     }
-    specific = {t for t in all_toks if t not in _GENERIC_EVIDENCE_STOPWORDS and len(t) >= 3}
+    specific = {
+        t for t in all_toks if t not in _GENERIC_EVIDENCE_STOPWORDS and len(t) >= 3
+    }
     return specific, all_toks
 
 
 _GRAMMAR_STOPS = frozenset(
-    {"the", "of", "and", "in", "on", "for", "to", "a", "an", "by", "with", "from", "at", "as", "or"}
+    {
+        "the",
+        "of",
+        "and",
+        "in",
+        "on",
+        "for",
+        "to",
+        "a",
+        "an",
+        "by",
+        "with",
+        "from",
+        "at",
+        "as",
+        "or",
+    }
 )
 
 
@@ -172,7 +188,11 @@ def _candidate_matches_query_sense(query: str, candidate_name: str) -> bool:
         return False
     if ql == cl or ql in cl:
         return True
-    q_toks = [t for t in re.findall(r"[a-z0-9]+", ql) if len(t) >= 2 and t not in _GRAMMAR_STOPS]
+    q_toks = [
+        t
+        for t in re.findall(r"[a-z0-9]+", ql)
+        if len(t) >= 2 and t not in _GRAMMAR_STOPS
+    ]
     c_toks = set(re.findall(r"[a-z0-9]+", cl))
     if not q_toks:
         return False
@@ -184,9 +204,7 @@ def _candidate_matches_query_sense(query: str, candidate_name: str) -> bool:
     needed = max(2, int((len(q_toks) * 2 + 2) // 3))
     if len(hits) < needed:
         return False
-    if q_toks[0] not in c_toks:
-        return False
-    return True
+    return q_toks[0] in c_toks
 
 
 def _passes_evidence_specificity(
@@ -630,9 +648,12 @@ class GraphStore:
                 {"q": lq, "hub_cap": hub_cap, "forensic": forensic_mode},
             )
             for r in c_rows:
-                if not forensic_mode and is_lexical_noise(
-                    r.get("cname", ""), degree=int(r.get("total_degree") or 0)
-                )[0]:
+                if (
+                    not forensic_mode
+                    and is_lexical_noise(
+                        r.get("cname", ""), degree=int(r.get("total_degree") or 0)
+                    )[0]
+                ):
                     continue
                 _acc(r, 1.1, "defined_concept", f"Concept:{r['cname']}")
 
@@ -772,7 +793,8 @@ class GraphStore:
                     "degree": int(seed.get("degree") or 0),
                     "reason": seed.get("reason", "lexical_hub"),
                 },
-                "disambiguation_candidates": seed.get("disambiguation_candidates") or [],
+                "disambiguation_candidates": seed.get("disambiguation_candidates")
+                or [],
                 "error": (
                     f"Concept '{seed['name']}' is suppressed in default scientific retrieval mode "
                     f"(reason={seed.get('reason')}, degree={seed.get('degree')}) to prevent legacy "
@@ -788,7 +810,8 @@ class GraphStore:
                 "suppressed_hub": False,
                 "query": concept,
                 "retrieval_mode": "scientific_default",
-                "disambiguation_candidates": seed.get("disambiguation_candidates") or [],
+                "disambiguation_candidates": seed.get("disambiguation_candidates")
+                or [],
                 "error": (
                     f"Could not resolve '{concept}' to a sufficiently relevant non-hub concept "
                     f"(reason={seed.get('reason', 'insufficient_match')}). PGIS abstained rather than "
@@ -1283,7 +1306,9 @@ class GraphStore:
         if (src_node and src_node.get("suppressed_hub")) or (
             tgt_node and tgt_node.get("suppressed_hub")
         ):
-            sup = src_node if (src_node and src_node.get("suppressed_hub")) else tgt_node
+            sup = (
+                src_node if (src_node and src_node.get("suppressed_hub")) else tgt_node
+            )
             return {
                 "found": False,
                 "abstained": True,

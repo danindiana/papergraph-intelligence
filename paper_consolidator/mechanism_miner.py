@@ -278,8 +278,10 @@ class MechanismMiner:
                         "computational_operations": prims,
                         "source_entities": cc["source_entities"][:15],
                         "assumptions": [
-                            "Automatically mined candidate mechanism from consolidated papers; "
-                            "verify formal preconditions and domain boundaries against source passages."
+                            (
+                                "Automatically mined candidate mechanism from consolidated papers; "
+                                "verify formal preconditions and domain boundaries against source passages."
+                            )
                         ],
                         "known_limitations": [
                             "Mined from paper-local definitions without independent symbolic proof."

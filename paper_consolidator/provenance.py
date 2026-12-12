@@ -21,7 +21,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from neo4j import GraphDatabase, READ_ACCESS
+from neo4j import READ_ACCESS, GraphDatabase
 
 from paper_consolidator.config import ConsolidatorConfig
 from paper_consolidator.epistemic import classify_document_type
@@ -99,7 +99,8 @@ def decompose_provenance_dimensions(
     # 3. Original source availability (local PDF and/or OCR cache)
     if prov_record:
         has_pdf = bool(prov_record.get("verified_pdf_path")) or (
-            prov_record.get("verification_status") in ("source_verified", "source_available")
+            prov_record.get("verification_status")
+            in ("source_verified", "source_available")
             and bool(prov_record.get("registered_pdf_path"))
         )
         has_ocr = bool(prov_record.get("in_ocr_cache"))
@@ -129,7 +130,11 @@ def decompose_provenance_dimensions(
         id_ver = "unassessed"
 
     # 5. Passage retrieval capability
-    if orig_avail in ("pdf_and_ocr_accessible", "local_pdf_accessible", "ocr_cache_only"):
+    if orig_avail in (
+        "pdf_and_ocr_accessible",
+        "local_pdf_accessible",
+        "ocr_cache_only",
+    ):
         passage_cap = "verbatim_pdf_or_ocr"
     elif doc_presence in ("in_sqlite_and_neo4j", "sqlite_present"):
         passage_cap = "extracted_sections_only"

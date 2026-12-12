@@ -20,7 +20,7 @@ import sqlite3
 import time
 from typing import Any
 
-from neo4j import GraphDatabase, READ_ACCESS
+from neo4j import READ_ACCESS, GraphDatabase
 
 from neo4j_viz.neo4j_importer import (
     clean_markdown_headers,
@@ -738,7 +738,9 @@ class PaperConsolidator:
                         try:
                             self.conflicts.generate_candidates(max_edges=250)
                         except Exception as exc:
-                            logger.warning("Conflict candidate generation failed: %s", exc)
+                            logger.warning(
+                                "Conflict candidate generation failed: %s", exc
+                            )
                         self.store.update_control(
                             current_task="idle", last_heartbeat_at=now_iso()
                         )

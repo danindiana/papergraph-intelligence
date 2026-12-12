@@ -316,8 +316,8 @@ def compute_fundamentality_with_breakdown(
     - Treated strictly as an experimental retrieval heuristic, NOT scientific truth.
     """
     cfg = config or ConsolidatorConfig()
-    v_doms = sorted(set(d for d in verified_domains if d))
-    c_doms = sorted(set(d for d in (candidate_domains or []) if d and d not in v_doms))
+    v_doms = sorted({d for d in verified_domains if d})
+    c_doms = sorted({d for d in (candidate_domains or []) if d and d not in v_doms})
     effective_domains = len(v_doms) + 0.25 * len(c_doms)
     d = min(1.0, effective_domains / 4.0)
 
@@ -986,7 +986,11 @@ class MechanismEngine:
                 ],
                 "output_types": ["normalized_response r in [0, 1]^n"],
                 "parameters": [
-                    {"name": "sigma", "domain": "R_>=0", "role": "semi-saturation constant"},
+                    {
+                        "name": "sigma",
+                        "domain": "R_>=0",
+                        "role": "semi-saturation constant",
+                    },
                     {"name": "w_j", "domain": "R_>0", "role": "context pool weights"},
                 ],
                 "equations": [r"r_i = \frac{x_i}{\sigma + \sum_j w_j x_j}"],
@@ -1008,10 +1012,20 @@ class MechanismEngine:
                 "composition_graph": {
                     "kind": "sequential_dag",
                     "nodes": [
-                        {"id": "n1", "primitive": "prim_weighted_aggregation", "op": "D = sigma + sum_j w_j x_j"},
-                        {"id": "n2", "primitive": "prim_normalization", "op": "r_i = x_i / D"},
+                        {
+                            "id": "n1",
+                            "primitive": "prim_weighted_aggregation",
+                            "op": "D = sigma + sum_j w_j x_j",
+                        },
+                        {
+                            "id": "n2",
+                            "primitive": "prim_normalization",
+                            "op": "r_i = x_i / D",
+                        },
                     ],
-                    "edges": [{"from": "n1", "to": "n2", "data": "context_denominator"}],
+                    "edges": [
+                        {"from": "n1", "to": "n2", "data": "context_denominator"}
+                    ],
                 },
                 "complexity": "O(n) per normalization pool",
                 "applicable_domains": [
@@ -1043,11 +1057,18 @@ class MechanismEngine:
                     "probability attenuation relative to deterministic softmax(mu)."
                 ),
                 "canonical_concept_id": stable_id("cc", "logistic normal distribution"),
-                "input_types": ["mean_logit_vector mu in R^n", "covariance Sigma in S_+^n"],
+                "input_types": [
+                    "mean_logit_vector mu in R^n",
+                    "covariance Sigma in S_+^n",
+                ],
                 "output_types": ["random_probability_vector y in Delta^(n-1)"],
                 "parameters": [
                     {"name": "mu", "domain": "R^n", "role": "mean logit vector"},
-                    {"name": "Sigma", "domain": "S_+^n", "role": "logit noise covariance"},
+                    {
+                        "name": "Sigma",
+                        "domain": "S_+^n",
+                        "role": "logit noise covariance",
+                    },
                 ],
                 "equations": [
                     r"z \sim \mathcal{N}(\mu, \Sigma), \quad y_i = \frac{\exp(z_i)}{\sum_j \exp(z_j)}"
@@ -1070,8 +1091,16 @@ class MechanismEngine:
                 "composition_graph": {
                     "kind": "sequential_dag",
                     "nodes": [
-                        {"id": "n1", "primitive": "prim_sampling", "op": "z ~ N(mu, Sigma)"},
-                        {"id": "n2", "primitive": "prim_exponential_family_norm", "op": "y = softmax(z)"},
+                        {
+                            "id": "n1",
+                            "primitive": "prim_sampling",
+                            "op": "z ~ N(mu, Sigma)",
+                        },
+                        {
+                            "id": "n2",
+                            "primitive": "prim_exponential_family_norm",
+                            "op": "y = softmax(z)",
+                        },
                     ],
                     "edges": [{"from": "n1", "to": "n2", "data": "noisy_logits"}],
                 },

@@ -53,15 +53,16 @@ except ImportError:
 
 # Local-first OCR fallback for scanned / image-only PDFs (optional at runtime).
 import paper_store
-from paper_core.chunking import build_chunks, map_reduce_chunks as _core_map_reduce
-from paper_core.diagrams import ensure_neon_black, parse_diagrams, render_dot
-from paper_core.prompts import DIAGRAM_PROMPT, PROMPTS
 from ocr_fallback import (
     DEFAULT_DPI,
     DEFAULT_LANG,
     DEFAULT_MIN_CHARS,
     extract_pages_with_ocr,
 )
+from paper_core.chunking import build_chunks
+from paper_core.chunking import map_reduce_chunks as _core_map_reduce
+from paper_core.diagrams import ensure_neon_black, parse_diagrams, render_dot
+from paper_core.prompts import DIAGRAM_PROMPT, PROMPTS
 
 # ══════════════════════════════════════════════════════════════════════════════
 # GRACEFUL SHUTDOWN

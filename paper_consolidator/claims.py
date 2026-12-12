@@ -113,9 +113,7 @@ _DOMAIN_MATH_RE = re.compile(
     r"(\\mathbb\{[RNCZQ]\}|ℝ|ℕ|ℤ|ℂ|\bin\s+\[[^\]]+\]|\b>\s*0\b|\b>=\s*0\b|\b≥\s*0\b)"
 )
 
-_SECTION_HEADING_RE = re.compile(
-    r"^#+\s*(?P<sec>[^\n]+)$", re.MULTILINE
-)
+_SECTION_HEADING_RE = re.compile(r"^#+\s*(?P<sec>[^\n]+)$", re.MULTILINE)
 
 
 def _split_sections(md: str) -> dict[str, str]:
@@ -174,7 +172,8 @@ def _extract_subject_for_sentence(
     matches = [
         subj
         for subj in candidate_subjects
-        if len(subj) >= 3 and re.search(rf"(?<![a-z0-9]){re.escape(subj.lower())}(?![a-z0-9])", sl)
+        if len(subj) >= 3
+        and re.search(rf"(?<![a-z0-9]){re.escape(subj.lower())}(?![a-z0-9])", sl)
     ]
     if matches:
         matches.sort(key=len, reverse=True)
@@ -223,7 +222,15 @@ def extract_claims_from_paper(
     for sec_name, body in sections.items():
         if any(
             kw in sec_name
-            for kw in ("limit", "failure", "weakness", "critique", "assumption", "caveat", "drawback")
+            for kw in (
+                "limit",
+                "failure",
+                "weakness",
+                "critique",
+                "assumption",
+                "caveat",
+                "drawback",
+            )
         ):
             for sent in _split_sentences(body)[:4]:
                 sl = sent.lower()
@@ -247,7 +254,8 @@ def extract_claims_from_paper(
                         "units": quant.group("unit") if quant else "",
                         "environment_or_population": ", ".join(envs),
                         "assumptions": assumptions,
-                        "applicability_conditions": assumptions or ([f"section:{sec_name}"]),
+                        "applicability_conditions": assumptions
+                        or ([f"section:{sec_name}"]),
                         "comparator": (
                             _COMPARATOR_RE.search(sent).group(1).strip(" .,;")
                             if _COMPARATOR_RE.search(sent)
@@ -266,7 +274,15 @@ def extract_claims_from_paper(
     for sec_name, body in sections.items():
         if any(
             kw in sec_name
-            for kw in ("contribut", "result", "experiment", "finding", "evaluat", "abstract", "body")
+            for kw in (
+                "contribut",
+                "result",
+                "experiment",
+                "finding",
+                "evaluat",
+                "abstract",
+                "body",
+            )
         ):
             for sent in _split_sentences(body)[:8]:
                 sl = sent.lower()
@@ -338,7 +354,8 @@ def extract_claims_from_paper(
                 "units": "",
                 "environment_or_population": "formal_mathematical_domain",
                 "assumptions": assumptions,
-                "applicability_conditions": assumptions or list(dict.fromkeys(domains))[:3],
+                "applicability_conditions": assumptions
+                or list(dict.fromkeys(domains))[:3],
                 "comparator": "",
                 "methodology": "formal_derivation",
                 "math_spec": {
@@ -346,7 +363,9 @@ def extract_claims_from_paper(
                     "quantifiers": list(dict.fromkeys(quants))[:4],
                     "domains": list(dict.fromkeys(domains))[:4],
                     "preconditions": assumptions,
-                    "proof_status": thm.get("proof_status", "unverified_extracted_statement"),
+                    "proof_status": thm.get(
+                        "proof_status", "unverified_extracted_statement"
+                    ),
                 },
                 "source_passage": stmt[:420],
                 "epistemic_class": thm.get("epistemic_class", "mathematical_claim"),
@@ -357,7 +376,17 @@ def extract_claims_from_paper(
 
     if not theorems and symbolic_logic_md:
         for sent in _split_sentences(symbolic_logic_md)[:2]:
-            if any(tok in sent.lower() for tok in ("theorem", "lemma", "proposition", "bound", "iff", "if and only if")):
+            if any(
+                tok in sent.lower()
+                for tok in (
+                    "theorem",
+                    "lemma",
+                    "proposition",
+                    "bound",
+                    "iff",
+                    "if and only if",
+                )
+            ):
                 assumptions = _extract_assumptions(sent)
                 subj = _extract_subject_for_sentence(sent, subjects, fallback_subj)
                 _add(
@@ -405,7 +434,9 @@ def _polarity(predicate: str) -> str:
     return "neutral"
 
 
-def _regimes_compatible(claim_a: dict[str, Any], claim_b: dict[str, Any]) -> tuple[bool, str]:
+def _regimes_compatible(
+    claim_a: dict[str, Any], claim_b: dict[str, Any]
+) -> tuple[bool, str]:
     """Compare experimental regimes, units, and assumptions before asserting disagreement."""
     env_a = {
         e.strip().lower()
@@ -587,9 +618,7 @@ class ConflictCandidateGenerator:
                         break
             target_type = "FormalMechanism" if target_mech else "CanonicalConcept"
             target_id = (
-                target_mech["mechanism_id"]
-                if target_mech
-                else f"subj:{skey[:60]}"
+                target_mech["mechanism_id"] if target_mech else f"subj:{skey[:60]}"
             )
             if pred == "counterexample_or_impossibility":
                 rel_type = "COUNTEREXAMPLE_TO"
@@ -609,7 +638,11 @@ class ConflictCandidateGenerator:
                     "verification_status": "candidate_available",
                     "verification_method": "structured_claim_extraction",
                     "conditions": c["applicability_conditions"]
-                    or ([f"env:{c['environment_or_population']}"] if c["environment_or_population"] else []),
+                    or (
+                        [f"env:{c['environment_or_population']}"]
+                        if c["environment_or_population"]
+                        else []
+                    ),
                     "failure_conditions": [c["object_outcome"][:220]],
                     "derivation": (
                         f"Author-stated {pred} for '{c['subject']}' in paper '{c['paper_name']}': "
@@ -637,8 +670,12 @@ class ConflictCandidateGenerator:
                 pol = _polarity(c["predicate"])
                 if pol in ("positive", "negative"):
                     by_paper_pol.setdefault((c["paper_hash"], pol), c)
-            pos_claims = [c for (_, pol), c in by_paper_pol.items() if pol == "positive"]
-            neg_claims = [c for (_, pol), c in by_paper_pol.items() if pol == "negative"]
+            pos_claims = [
+                c for (_, pol), c in by_paper_pol.items() if pol == "positive"
+            ]
+            neg_claims = [
+                c for (_, pol), c in by_paper_pol.items() if pol == "negative"
+            ]
 
             # Opposing claims across distinct papers
             for pc in pos_claims[:4]:
@@ -653,7 +690,10 @@ class ConflictCandidateGenerator:
                             rel_type = "INCOMPATIBLE_ASSUMPTIONS"
                         else:
                             rel_type = "DIFFERENT_EXPERIMENTAL_REGIME"
-                    elif pc["environment_or_population"] and nc["environment_or_population"]:
+                    elif (
+                        pc["environment_or_population"]
+                        and nc["environment_or_population"]
+                    ):
                         rel_type = "EMPIRICALLY_DISAGREES_WITH"
                     else:
                         rel_type = "UNRESOLVED_TENSION"
@@ -702,12 +742,18 @@ class ConflictCandidateGenerator:
                                 "creation_method": "semantic_candidate",
                                 "verification_status": "candidate_available",
                                 "verification_method": "scope_aware_claim_comparison",
-                                "conditions": [f"subject:{skey}", f"scope_check:{reason}"],
+                                "conditions": [
+                                    f"subject:{skey}",
+                                    f"scope_check:{reason}",
+                                ],
                                 "derivation": (
                                     f"Corroborating positive findings on '{skey}' across "
                                     f"'{c1['paper_name']}' and '{c2['paper_name']}'."
                                 ),
-                                "supporting_papers": [c1["paper_hash"], c2["paper_hash"]],
+                                "supporting_papers": [
+                                    c1["paper_hash"],
+                                    c2["paper_hash"],
+                                ],
                             }
                         )
                         by_type["SUPPORTS"] += 1

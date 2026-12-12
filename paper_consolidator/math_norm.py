@@ -473,9 +473,7 @@ def verify_iia_softmax_vs_context_divisive() -> dict[str, Any]:
     # Even with shared sigma > 0, divisive normalization is NOT scale-invariant in x (unlike homogeneous L1):
     r1_shared = x1 / (sigma + x1 + x2 + w3 * x3)
     d_r1_scale = sp.factor(
-        sp.simplify(
-            (2 * x1) / (sigma + 2 * x1 + 2 * x2 + 2 * w3 * x3) - r1_shared
-        )
+        sp.simplify((2 * x1) / (sigma + 2 * x1 + 2 * x2 + 2 * w3 * x3) - r1_shared)
     )
 
     verified = (d_ratio_sm_dz3 == 0) and (d_ratio_dn_dx3 != 0) and (d_r1_scale != 0)

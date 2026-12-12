@@ -375,9 +375,7 @@ def create_app(config: PGISConfig) -> FastAPI:
         _verify_auth(request, config)
         ip = _client_ip(request)
         tool = req.tool
-        if tool == "search_papers":
-            args = {"query": req.query, "limit": req.limit}
-        elif tool == "search_concepts":
+        if tool == "search_papers" or tool == "search_concepts":
             args = {"query": req.query, "limit": req.limit}
         elif tool == "expand_concept":
             args = {"concept": req.query, "limit": req.limit}
@@ -387,9 +385,7 @@ def create_app(config: PGISConfig) -> FastAPI:
             args = {"claim_or_topic": req.query, "limit": req.limit}
         elif tool == "resolve_concept":
             args = {"term": req.query}
-        elif tool == "search_mechanisms":
-            args = {"query": req.query, "limit": req.limit}
-        elif tool == "find_equivalences":
+        elif tool == "search_mechanisms" or tool == "find_equivalences":
             args = {"query": req.query, "limit": req.limit}
         elif tool == "get_mechanism":
             args = {"mechanism": req.query}

@@ -30,7 +30,7 @@ TOOLS = [
 
 def make_handler(expected_token: str):
     class Handler(BaseHTTPRequestHandler):
-        def log_message(self, format: str, *args) -> None:  # noqa: A002
+        def log_message(self, format: str, *args) -> None:
             return
 
         def _send_json(self, code: int, payload: dict) -> None:

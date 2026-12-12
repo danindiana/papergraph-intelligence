@@ -122,9 +122,8 @@ def parse_markdown_sections(content: str | None) -> dict[str, str]:
 def _find_section(sections: dict[str, str], *keywords: str) -> str:
     for header, body in sections.items():
         low = header.lower()
-        if any(kw in low for kw in keywords):
-            if body.strip():
-                return body.strip()
+        if any(kw in low for kw in keywords) and body.strip():
+            return body.strip()
     return ""
 
 

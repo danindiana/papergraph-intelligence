@@ -75,7 +75,9 @@ class CanonicalRepairEngine:
                     if exp_s:
                         exp_bases.append(exp_s)
             if greek_acrs:
-                reasons.append(f"greek_math_symbol_treated_as_acronym ({len(greek_acrs)})")
+                reasons.append(
+                    f"greek_math_symbol_treated_as_acronym ({len(greek_acrs)})"
+                )
 
             incompatible_exp_pairs = 0
             for i in range(len(exp_bases)):
@@ -83,18 +85,26 @@ class CanonicalRepairEngine:
                     if not are_expanded_names_compatible(exp_bases[i], exp_bases[j])[0]:
                         incompatible_exp_pairs += 1
             if incompatible_exp_pairs > 0:
-                reasons.append(f"incompatible_acronym_expansions ({incompatible_exp_pairs} pairs)")
+                reasons.append(
+                    f"incompatible_acronym_expansions ({incompatible_exp_pairs} pairs)"
+                )
 
             # 2. Check incompatible source entities / aliases
             incompat_entities: list[str] = []
             for ent in cc.get("source_entities") or []:
                 ent_base, _ = extract_base_and_acronym(ent)
-                if is_pure_acronym(ent) or len(normalize_concept_key(ent).split()) <= 1 and len(ent) <= 4:
+                if (
+                    is_pure_acronym(ent)
+                    or len(normalize_concept_key(ent).split()) <= 1
+                    and len(ent) <= 4
+                ):
                     continue
                 if not are_expanded_names_compatible(pref_base, ent_base)[0]:
                     incompat_entities.append(ent)
             if incompat_entities:
-                reasons.append(f"incompatible_source_entities ({len(incompat_entities)})")
+                reasons.append(
+                    f"incompatible_source_entities ({len(incompat_entities)})"
+                )
 
             if reasons:
                 contaminated.append(
@@ -128,12 +138,18 @@ class CanonicalRepairEngine:
             conn.close()
 
     def split_and_repair_cluster(
-        self, canonical_id: str, *, rationale: str = "Automated semantic contamination repair"
+        self,
+        canonical_id: str,
+        *,
+        rationale: str = "Automated semantic contamination repair",
     ) -> dict[str, Any]:
         """Reversibly split a contaminated canonical cluster and invalidate/revalidate dependents."""
         cc = self.store.get_canonical_by_id(canonical_id)
         if not cc:
-            return {"repaired": False, "error": f"CanonicalConcept {canonical_id} not found."}
+            return {
+                "repaired": False,
+                "error": f"CanonicalConcept {canonical_id} not found.",
+            }
 
         prior_snapshot = {
             "preferred_name": cc["preferred_name"],
@@ -168,14 +184,20 @@ class CanonicalRepairEngine:
         # Map new_key -> subgroup dict for incompatible senses to split out
         split_groups: dict[str, dict[str, Any]] = {}
 
-        def _register_entity(ent_name: str, papers: list[str], asgn_id: str | None = None) -> None:
+        def _register_entity(
+            ent_name: str, papers: list[str], asgn_id: str | None = None
+        ) -> None:
             base, acr = extract_base_and_acronym(ent_name)
             ekey = normalize_concept_key(ent_name)
             if not ekey:
                 return
-            bare = is_pure_acronym(ent_name) or (len(ekey.split()) == 1 and len(ent_name) <= 4)
+            bare = is_pure_acronym(ent_name) or (
+                len(ekey.split()) == 1 and len(ent_name) <= 4
+            )
             compat = bare or are_expanded_names_compatible(pref_base, base)[0]
-            if compat and not self.store.has_negative_constraint(cc["normalized_key"], ekey):
+            if compat and not self.store.has_negative_constraint(
+                cc["normalized_key"], ekey
+            ):
                 if ent_name not in primary_entities:
                     primary_entities.append(ent_name)
                 for p in papers:
@@ -307,13 +329,17 @@ class CanonicalRepairEngine:
                 a
                 for a in cc.get("aliases", [])
                 if is_pure_acronym(a)
-                or are_expanded_names_compatible(pref_base, extract_base_and_acronym(a)[0])[0]
+                or are_expanded_names_compatible(
+                    pref_base, extract_base_and_acronym(a)[0]
+                )[0]
             ]
             if cc["preferred_name"] not in clean_aliases:
                 clean_aliases.insert(0, cc["preferred_name"])
             if not primary_entities:
                 primary_entities = [cc["preferred_name"]]
-            recomputed_papers = primary_papers if primary_papers else cc["supporting_papers"][:1]
+            recomputed_papers = (
+                primary_papers if primary_papers else cc["supporting_papers"][:1]
+            )
 
             conn = self.store._connect()
             conn.execute(
@@ -338,7 +364,8 @@ class CanonicalRepairEngine:
                     len(primary_entities),
                     len(recomputed_papers),
                     len(recomputed_papers)
-                    if cc["verification_status"] in ("verified_conditional", "symbolically_verified")
+                    if cc["verification_status"]
+                    in ("verified_conditional", "symbolically_verified")
                     else 0,
                     ts,
                     canonical_id,
@@ -350,7 +377,9 @@ class CanonicalRepairEngine:
                 target_type="CanonicalConcept",
                 target_id=canonical_id,
                 action="split_and_repair",
-                superseded_by_id=",".join(c["canonical_id"] for c in created_canonicals),
+                superseded_by_id=",".join(
+                    c["canonical_id"] for c in created_canonicals
+                ),
                 prior_snapshot=prior_snapshot,
                 new_snapshot={
                     "preferred_name": cc["preferred_name"],
@@ -431,7 +460,7 @@ class CanonicalRepairEngine:
             is_mined = m.get("origin_type") == "auto_mined_candidate" or mid.startswith(
                 "mech_mined_"
             )
-            _, acr_raw = extract_base_and_acronym(m["name"])
+            _, _acr_raw = extract_base_and_acronym(m["name"])
             had_greek_paren = any(
                 f"({g})" in m["name"].lower() for g in MATH_SYMBOL_NAMES
             )
@@ -466,7 +495,11 @@ class CanonicalRepairEngine:
             confirmed_sup = (
                 sup_cnt
                 if m["verification_status"]
-                in ("symbolically_verified", "verified_conditional", "computationally_tested")
+                in (
+                    "symbolically_verified",
+                    "verified_conditional",
+                    "computationally_tested",
+                )
                 else 0
             )
             provisional_sup = 0 if confirmed_sup > 0 else sup_cnt
