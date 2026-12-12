@@ -172,9 +172,20 @@ def create_app(config: PGISConfig) -> FastAPI:
     @app.get("/health")
     async def health() -> dict[str, Any]:
         # Intentionally minimal (G5): capability/tool manifest lives on authenticated /api/capabilities.
+        #
+        # `status: ok` describes this HTTP process only. It stayed "ok" for the
+        # three days the consolidation worker was absent, so the scope is stated
+        # explicitly here rather than left to be inferred. Pipeline liveness is
+        # on authenticated /api/consolidation/status under `pipeline_health`.
         return {
             "status": "ok",
             "service": "pgis",
+            "scope": "process_liveness_only",
+            "scope_note": (
+                "This probe reports only that the PGIS HTTP process is answering. It is not "
+                "evidence that ingestion, consolidation or Neo4j sync are progressing. See "
+                "pipeline_health on /api/consolidation/status."
+            ),
         }
 
     @app.get("/api/capabilities")

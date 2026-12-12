@@ -1,0 +1,385 @@
+{
+  "capture_started_at": "2026-12-12T02:15:54.710321+00:00",
+  "capture_finished_at": "2026-12-12T02:15:56.086339+00:00",
+  "host": "worlock",
+  "papers_db": "/mnt/nvme_staging/paper_processor_data/papers.db",
+  "consolidation_db": "/mnt/nvme_staging/paper_processor_data/consolidation.db",
+  "counters": [
+    {
+      "key": "papers_db.file_size_bytes",
+      "value": 2506764288,
+      "source": "/mnt/nvme_staging/paper_processor_data/papers.db",
+      "definition": "stat().st_size",
+      "unit": "bytes",
+      "sampled_at": "2026-12-12T02:15:54.710354+00:00",
+      "note": "",
+      "error": ""
+    },
+    {
+      "key": "papers_db.table_count",
+      "value": 5,
+      "source": "/mnt/nvme_staging/paper_processor_data/papers.db",
+      "definition": "count of sqlite_master type in (table,view)",
+      "unit": "tables",
+      "sampled_at": "2026-12-12T02:15:54.710632+00:00",
+      "note": "",
+      "error": ""
+    },
+    {
+      "key": "papers_db.papers_total",
+      "value": 34332,
+      "source": "/mnt/nvme_staging/paper_processor_data/papers.db",
+      "definition": "SELECT COUNT(*) FROM papers",
+      "unit": "rows",
+      "sampled_at": "2026-12-12T02:15:54.711637+00:00",
+      "note": "all rows in papers (query 0.00s)",
+      "error": ""
+    },
+    {
+      "key": "papers_db.papers_distinct_hash",
+      "value": 34332,
+      "source": "/mnt/nvme_staging/paper_processor_data/papers.db",
+      "definition": "SELECT COUNT(DISTINCT paper_hash) FROM papers",
+      "unit": "distinct",
+      "sampled_at": "2026-12-12T02:15:54.715346+00:00",
+      "note": "distinct paper_hash (query 0.00s)",
+      "error": ""
+    },
+    {
+      "key": "papers_db.papers_completed",
+      "value": null,
+      "source": "/mnt/nvme_staging/paper_processor_data/papers.db",
+      "definition": "SELECT COUNT(*) FROM papers WHERE status='completed'",
+      "unit": "rows",
+      "sampled_at": "2026-12-12T02:15:54.715373+00:00",
+      "note": "status completed",
+      "error": "OperationalError: no such column: status"
+    },
+    {
+      "key": "papers_db.papers_by_status",
+      "value": null,
+      "source": "/mnt/nvme_staging/paper_processor_data/papers.db",
+      "definition": "SELECT group_concat(s||'='||n,', ') FROM (SELECT status s, COUNT(*) n FROM papers GROUP BY status ORDER BY n DESC)",
+      "unit": "breakdown",
+      "sampled_at": "2026-12-12T02:15:54.715403+00:00",
+      "note": "full status histogram",
+      "error": "OperationalError: no such column: status"
+    },
+    {
+      "key": "papers_db.papers_max_updated",
+      "value": "2026-12-11T20:08:42",
+      "source": "/mnt/nvme_staging/paper_processor_data/papers.db",
+      "definition": "SELECT MAX(updated_at) FROM papers",
+      "unit": "timestamp",
+      "sampled_at": "2026-12-12T02:15:55.072757+00:00",
+      "note": "most recent paper row update (query 0.36s)",
+      "error": ""
+    },
+    {
+      "key": "papers_db.papers_max_created",
+      "value": "2026-12-11T20:08:42",
+      "source": "/mnt/nvme_staging/paper_processor_data/papers.db",
+      "definition": "SELECT MAX(created_at) FROM papers",
+      "unit": "timestamp",
+      "sampled_at": "2026-12-12T02:15:55.431870+00:00",
+      "note": "most recent paper row insert (query 0.36s)",
+      "error": ""
+    },
+    {
+      "key": "consolidation_db.file_size_bytes",
+      "value": 400973824,
+      "source": "/mnt/nvme_staging/paper_processor_data/consolidation.db",
+      "definition": "stat().st_size",
+      "unit": "bytes",
+      "sampled_at": "2026-12-12T02:15:55.432042+00:00",
+      "note": "",
+      "error": ""
+    },
+    {
+      "key": "consolidation_db.table_count",
+      "value": 31,
+      "source": "/mnt/nvme_staging/paper_processor_data/consolidation.db",
+      "definition": "count of sqlite_master type in (table,view)",
+      "unit": "tables",
+      "sampled_at": "2026-12-12T02:15:55.432660+00:00",
+      "note": "",
+      "error": ""
+    },
+    {
+      "key": "consolidation_db.consolidated_papers",
+      "value": null,
+      "source": "/mnt/nvme_staging/paper_processor_data/consolidation.db",
+      "definition": "SELECT COUNT(*) FROM consolidated_papers",
+      "unit": "rows",
+      "sampled_at": "2026-12-12T02:15:55.432688+00:00",
+      "note": "papers consolidated into G2+",
+      "error": "OperationalError: no such table: consolidated_papers"
+    },
+    {
+      "key": "consolidation_db.canonical_concepts",
+      "value": 86797,
+      "source": "/mnt/nvme_staging/paper_processor_data/consolidation.db",
+      "definition": "SELECT COUNT(*) FROM canonical_concepts",
+      "unit": "rows",
+      "sampled_at": "2026-12-12T02:15:55.433698+00:00",
+      "note": "canonical concept records (query 0.00s)",
+      "error": ""
+    },
+    {
+      "key": "consolidation_db.canonical_distinct_norm_keys",
+      "value": 85759,
+      "source": "/mnt/nvme_staging/paper_processor_data/consolidation.db",
+      "definition": "SELECT COUNT(DISTINCT normalized_key) FROM canonical_concepts",
+      "unit": "distinct",
+      "sampled_at": "2026-12-12T02:15:55.463815+00:00",
+      "note": "distinct normalized_key (query 0.03s)",
+      "error": ""
+    },
+    {
+      "key": "consolidation_db.canonical_dup_key_groups",
+      "value": 1038,
+      "source": "/mnt/nvme_staging/paper_processor_data/consolidation.db",
+      "definition": "SELECT COUNT(*) FROM (SELECT normalized_key FROM canonical_concepts GROUP BY normalized_key HAVING COUNT(*)>1)",
+      "unit": "groups",
+      "sampled_at": "2026-12-12T02:15:55.477514+00:00",
+      "note": "normalized keys held by >1 canonical record (query 0.01s)",
+      "error": ""
+    },
+    {
+      "key": "consolidation_db.canonical_dup_key_records",
+      "value": 2076,
+      "source": "/mnt/nvme_staging/paper_processor_data/consolidation.db",
+      "definition": "SELECT COALESCE(SUM(n),0) FROM (SELECT COUNT(*) n FROM canonical_concepts GROUP BY normalized_key HAVING COUNT(*)>1)",
+      "unit": "rows",
+      "sampled_at": "2026-12-12T02:15:55.490418+00:00",
+      "note": "canonical records inside duplicate-key groups (query 0.01s)",
+      "error": ""
+    },
+    {
+      "key": "consolidation_db.structured_claims",
+      "value": 103305,
+      "source": "/mnt/nvme_staging/paper_processor_data/consolidation.db",
+      "definition": "SELECT COUNT(*) FROM scientific_claims",
+      "unit": "rows",
+      "sampled_at": "2026-12-12T02:15:55.497920+00:00",
+      "note": "structured scientific claims (query 0.01s)",
+      "error": ""
+    },
+    {
+      "key": "consolidation_db.claim_relationships_total",
+      "value": null,
+      "source": "/mnt/nvme_staging/paper_processor_data/consolidation.db",
+      "definition": "SELECT COUNT(*) FROM claim_relationships",
+      "unit": "rows",
+      "sampled_at": "2026-12-12T02:15:55.497947+00:00",
+      "note": "all claim-claim relationship rows",
+      "error": "OperationalError: no such table: claim_relationships"
+    },
+    {
+      "key": "consolidation_db.claim_rel_by_type",
+      "value": null,
+      "source": "/mnt/nvme_staging/paper_processor_data/consolidation.db",
+      "definition": "SELECT group_concat(t||'='||n,', ') FROM (SELECT rel_type t, COUNT(*) n FROM claim_relationships GROUP BY rel_type ORDER BY n DESC)",
+      "unit": "breakdown",
+      "sampled_at": "2026-12-12T02:15:55.497970+00:00",
+      "note": "relationship type histogram",
+      "error": "OperationalError: no such table: claim_relationships"
+    },
+    {
+      "key": "consolidation_db.claim_rel_by_creation_method",
+      "value": null,
+      "source": "/mnt/nvme_staging/paper_processor_data/consolidation.db",
+      "definition": "SELECT group_concat(m||'='||n,', ') FROM (SELECT COALESCE(creation_method,'(null)') m, COUNT(*) n FROM claim_relationships GROUP BY creation_method ORDER BY n DESC)",
+      "unit": "breakdown",
+      "sampled_at": "2026-12-12T02:15:55.497994+00:00",
+      "note": "creation_method histogram = verification provenance",
+      "error": "OperationalError: no such table: claim_relationships"
+    },
+    {
+      "key": "consolidation_db.anomaly_reports",
+      "value": 7,
+      "source": "/mnt/nvme_staging/paper_processor_data/consolidation.db",
+      "definition": "SELECT COUNT(*) FROM anomaly_reports",
+      "unit": "rows",
+      "sampled_at": "2026-12-12T02:15:55.498020+00:00",
+      "note": "agent-reported anomalies (query 0.00s)",
+      "error": ""
+    },
+    {
+      "key": "consolidation_db.anomaly_by_disposition",
+      "value": "pending_investigation=6, corrected=1",
+      "source": "/mnt/nvme_staging/paper_processor_data/consolidation.db",
+      "definition": "SELECT group_concat(d||'='||n,', ') FROM (SELECT COALESCE(disposition,'(null)') d, COUNT(*) n FROM anomaly_reports GROUP BY disposition ORDER BY n DESC)",
+      "unit": "breakdown",
+      "sampled_at": "2026-12-12T02:15:55.498073+00:00",
+      "note": "anomaly lifecycle state histogram (query 0.00s)",
+      "error": ""
+    },
+    {
+      "key": "consolidation_db.audit_queue_total",
+      "value": 92,
+      "source": "/mnt/nvme_staging/paper_processor_data/consolidation.db",
+      "definition": "SELECT COUNT(*) FROM audit_queue",
+      "unit": "rows",
+      "sampled_at": "2026-12-12T02:15:55.498099+00:00",
+      "note": "integrity audit queue depth (query 0.00s)",
+      "error": ""
+    },
+    {
+      "key": "consolidation_db.mechanisms",
+      "value": null,
+      "source": "/mnt/nvme_staging/paper_processor_data/consolidation.db",
+      "definition": "SELECT COUNT(*) FROM mechanisms",
+      "unit": "rows",
+      "sampled_at": "2026-12-12T02:15:55.498121+00:00",
+      "note": "formal mechanism records",
+      "error": "OperationalError: no such table: mechanisms"
+    },
+    {
+      "key": "consolidation_db.concept_senses",
+      "value": 7998,
+      "source": "/mnt/nvme_staging/paper_processor_data/consolidation.db",
+      "definition": "SELECT COUNT(*) FROM concept_senses",
+      "unit": "rows",
+      "sampled_at": "2026-12-12T02:15:55.498182+00:00",
+      "note": "disambiguated senses (query 0.00s)",
+      "error": ""
+    },
+    {
+      "key": "neo4j.connected",
+      "value": true,
+      "source": "bolt://localhost:7687",
+      "definition": "driver.verify_connectivity()",
+      "unit": "bool",
+      "sampled_at": "2026-12-12T02:15:55.856295+00:00",
+      "note": "",
+      "error": ""
+    },
+    {
+      "key": "neo4j.version",
+      "value": "Neo4j Kernel 2026.06.0 (community)",
+      "source": "bolt://localhost:7687",
+      "definition": "CALL dbms.components()",
+      "unit": "string",
+      "sampled_at": "2026-12-12T02:15:55.879372+00:00",
+      "note": "edition determines whether role-based read-only auth is available",
+      "error": ""
+    },
+    {
+      "key": "neo4j.paper_nodes",
+      "value": 44549,
+      "source": "bolt://localhost:7687",
+      "definition": "MATCH (p:Paper) RETURN count(p) AS v",
+      "unit": "nodes",
+      "sampled_at": "2026-12-12T02:15:55.888619+00:00",
+      "note": "all :Paper nodes (query 0.01s)",
+      "error": ""
+    },
+    {
+      "key": "neo4j.paper_distinct_hash",
+      "value": 0,
+      "source": "bolt://localhost:7687",
+      "definition": "MATCH (p:Paper) RETURN count(DISTINCT p.hash) AS v",
+      "unit": "distinct",
+      "sampled_at": "2026-12-12T02:15:55.904137+00:00",
+      "note": "distinct Paper.hash (query 0.02s)",
+      "error": ""
+    },
+    {
+      "key": "neo4j.theorem_nodes",
+      "value": 54163,
+      "source": "bolt://localhost:7687",
+      "definition": "MATCH (t:Theorem) RETURN count(t) AS v",
+      "unit": "nodes",
+      "sampled_at": "2026-12-12T02:15:55.911925+00:00",
+      "note": "all :Theorem nodes (query 0.01s)",
+      "error": ""
+    },
+    {
+      "key": "neo4j.theorem_distinct_id",
+      "value": 0,
+      "source": "bolt://localhost:7687",
+      "definition": "MATCH (t:Theorem) RETURN count(DISTINCT t.id) AS v",
+      "unit": "distinct",
+      "sampled_at": "2026-12-12T02:15:55.935450+00:00",
+      "note": "distinct Theorem.id (query 0.02s)",
+      "error": ""
+    },
+    {
+      "key": "neo4j.paper_theorem_rels",
+      "value": 66009,
+      "source": "bolt://localhost:7687",
+      "definition": "MATCH (:Paper)-[r]->(:Theorem) RETURN count(r) AS v",
+      "unit": "relationships",
+      "sampled_at": "2026-12-12T02:15:55.995513+00:00",
+      "note": "all Paper->Theorem relationships (any type) (query 0.06s)",
+      "error": ""
+    },
+    {
+      "key": "neo4j.orphan_theorems",
+      "value": 0,
+      "source": "bolt://localhost:7687",
+      "definition": "MATCH (t:Theorem) WHERE NOT (:Paper)-[]->(t) RETURN count(t) AS v",
+      "unit": "nodes",
+      "sampled_at": "2026-12-12T02:15:56.065044+00:00",
+      "note": "Theorem nodes with no incoming Paper edge (query 0.07s)",
+      "error": ""
+    },
+    {
+      "key": "neo4j.node_labels",
+      "value": [
+        "PPLive",
+        "Paper",
+        "Concept",
+        "Theorem",
+        "Algorithm",
+        "CodeSnippet",
+        "Diagram",
+        "Session",
+        "CanonicalConcept",
+        "ConceptSense",
+        "FormalMechanism",
+        "ScientificPrimitive"
+      ],
+      "source": "bolt://localhost:7687",
+      "definition": "CALL db.labels() YIELD label RETURN collect(label) AS v",
+      "unit": "labels",
+      "sampled_at": "2026-12-12T02:15:56.076363+00:00",
+      "note": "all node labels present (query 0.01s)",
+      "error": ""
+    },
+    {
+      "key": "neo4j.rel_types",
+      "value": [
+        "REL",
+        "DEFINES",
+        "PROPOSES",
+        "FORMALISES",
+        "PROVIDES_CODE",
+        "HAS_DIAGRAM",
+        "REFERS_TO",
+        "IMPLEMENTS",
+        "MENTIONS",
+        "HAS_SENSE",
+        "INSTANCE_OF",
+        "ALIAS_OF",
+        "USES_MECHANISM",
+        "INSTANTIATES_PRIMITIVE",
+        "STRUCTURALLY_ANALOGOUS_TO",
+        "COMPOSES_WITH",
+        "MATHEMATICALLY_EQUIVALENT_TO",
+        "CANDIDATE_SAME_AS",
+        "COUNTEREXAMPLE_TO",
+        "INCOMPATIBLE_ASSUMPTIONS",
+        "LIMITS_APPLICABILITY_OF",
+        "APPROXIMATES_UNDER"
+      ],
+      "source": "bolt://localhost:7687",
+      "definition": "CALL db.relationshipTypes() YIELD relationshipType RETURN collect(relationshipType) AS v",
+      "unit": "types",
+      "sampled_at": "2026-12-12T02:15:56.084739+00:00",
+      "note": "all relationship types present (query 0.01s)",
+      "error": ""
+    }
+  ]
+}

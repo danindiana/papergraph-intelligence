@@ -464,6 +464,42 @@ class ConsolidationReader:
         except Exception:
             return None
 
+    # ── Exact-identity lookups (§7) ──────────────────────────────────────────
+    #
+    # These never fall back to lexical or semantic matching. A miss returns
+    # None so the caller can report NOT_FOUND rather than a confident guess.
+
+    def get_canonical_by_id(self, canonical_id: str) -> dict[str, Any] | None:
+        if not self.available() or not canonical_id:
+            return None
+        try:
+            return self._store.get_canonical_by_id(canonical_id)
+        except Exception:
+            return None
+
+    def get_claim_by_id(self, claim_id: str) -> dict[str, Any] | None:
+        if not self.available() or not claim_id:
+            return None
+        try:
+            return (self._store.get_claims_by_ids([claim_id]) or {}).get(claim_id)
+        except Exception:
+            return None
+
+    def get_row_by_id(
+        self, table: str, id_column: str, identifier: str
+    ) -> dict[str, Any] | None:
+        """Exact single-row lookup for namespaces without a dedicated store method.
+
+        `table` and `id_column` are never caller-supplied — they come from the
+        fixed namespace dispatch table in `pgis.retrieval`.
+        """
+        if not self.available() or not identifier:
+            return None
+        try:
+            return self._store.get_row_by_id(table, id_column, identifier)
+        except Exception:
+            return None
+
     def get_epistemic_for_entities(
         self, entity_names: list[str]
     ) -> dict[str, dict[str, Any]]:

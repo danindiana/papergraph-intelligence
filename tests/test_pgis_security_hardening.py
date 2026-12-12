@@ -186,10 +186,21 @@ def test_g2_g5_g6_r1_r10_and_readonly_http_endpoints(tmp_path: Path):
     app = create_app(pcfg)
     client = TestClient(app, client=("127.0.0.1", 50000))
 
-    # G5: /health exposes only status & service (no tool manifest leak)
+    # G5: /health exposes only liveness, never the tool manifest or any counts.
+    # The scope keys are fixed strings stating that this probe says nothing about
+    # pipeline progress; they carry no deployment data.
     h = client.get("/health")
     assert h.status_code == 200
-    assert h.json() == {"status": "ok", "service": "pgis"}
+    body = h.json()
+    assert set(body) == {"status", "service", "scope", "scope_note"}
+    assert body["status"] == "ok"
+    assert body["service"] == "pgis"
+    assert body["scope"] == "process_liveness_only"
+    # No manifest, version, count or path may appear on the unauthenticated probe.
+    for leaky in ("tools", "tool_count", "manifest_version", "server_version",
+                  "schema_version", "db_path", "papers", "capabilities"):
+        assert leaky not in body
+    assert all(isinstance(v, str) for v in body.values())
 
     # G6: Non-ASCII Bearer token (e.g. Latin-1 wire header bytes) returns 401, not 500
     assert _constant_time_token_eq("tökén_ñ", pcfg.api_token) is False

@@ -373,8 +373,21 @@ class CanonicalRepairEngine:
             ]
         )
 
+        # `repaired` means "the repair routine ran to completion", which is not
+        # the same as "something was fixed". Callers that report a correction to
+        # a human or close an anomaly must read `changed` instead: a cluster
+        # with nothing wrong takes this same successful path having altered
+        # nothing. Conflating the two is how genuine defect reports were being
+        # closed as `corrected` (see pgis-repair/ANOMALY-LIFECYCLE.md A1).
+        changed = bool(
+            created_canonicals
+            or superseded_assignments
+            or constraints_added
+            or invalidated
+        )
         return {
             "repaired": True,
+            "changed": changed,
             "canonical_id": canonical_id,
             "preferred_name": cc["preferred_name"],
             "split_canonicals_created": created_canonicals,
